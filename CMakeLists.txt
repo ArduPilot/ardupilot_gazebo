@@ -30,6 +30,7 @@ if("$ENV{GZ_VERSION}" STREQUAL "harmonic" OR NOT DEFINED "ENV{GZ_VERSION}")
 
   gz_find_package(gz-sim8 REQUIRED)
   set(GZ_SIM_VER ${gz-sim8_VERSION_MAJOR})
+  set(GZ_SENSORS_VER 8)
 
   message(STATUS "Compiling against Gazebo Harmonic")
 elseif("$ENV{GZ_VERSION}" STREQUAL "ionic")
@@ -45,6 +46,7 @@ elseif("$ENV{GZ_VERSION}" STREQUAL "ionic")
 
   gz_find_package(gz-sim9 REQUIRED)
   set(GZ_SIM_VER ${gz-sim9_VERSION_MAJOR})
+  set(GZ_SENSORS_VER 9)
 
   message(STATUS "Compiling against Gazebo Ionic")
 elseif("$ENV{GZ_VERSION}" STREQUAL "jetty")
@@ -60,6 +62,7 @@ elseif("$ENV{GZ_VERSION}" STREQUAL "jetty")
 
   gz_find_package(gz-sim REQUIRED)
   set(GZ_SIM_VER "")
+  set(GZ_SENSORS_VER "")
 
   message(STATUS "Compiling against Gazebo Jetty")
 elseif("$ENV{GZ_VERSION}" STREQUAL "garden")
@@ -75,6 +78,7 @@ elseif("$ENV{GZ_VERSION}" STREQUAL "garden")
 
   gz_find_package(gz-sim7 REQUIRED)
   set(GZ_SIM_VER ${gz-sim7_VERSION_MAJOR})
+  set(GZ_SENSORS_VER 7)
 
   message(STATUS "Compiling against Gazebo Garden")
 else()
@@ -144,6 +148,57 @@ target_link_libraries(GstCameraPlugin PRIVATE
   ${OpenCV_LIBS}
   ${GST_LINK_LIBRARIES}
 )
+
+# --------------------------------------------------------------------------- #
+# Tests, built when BUILD_TESTING is on and GTest is found.
+
+option(BUILD_TESTING "Build the tests" ON)
+if(BUILD_TESTING)
+  find_package(GTest)
+  if(GTest_FOUND)
+    include(GoogleTest)
+    enable_testing()
+    find_package(gz-sensors${GZ_SENSORS_VER} REQUIRED COMPONENTS imu)
+
+    add_executable(sensor_schedule_test
+      tests/sensor_schedule_test.cc
+      src/Util.cc
+    )
+    target_include_directories(sensor_schedule_test PRIVATE
+      include
+    )
+    target_link_libraries(sensor_schedule_test PRIVATE
+      GTest::gtest_main
+      gz-sensors${GZ_SENSORS_VER}::imu
+      gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+    )
+    gtest_discover_tests(sensor_schedule_test
+      PROPERTIES ENVIRONMENT "GZ_PARTITION=sensor_schedule_test"
+    )
+
+    # Runs the plugin in a server with a fake ArduPilot SITL
+    add_executable(imu_sync_test
+      tests/imu_sync_test.cc
+      src/SocketUDP.cc
+    )
+    target_include_directories(imu_sync_test PRIVATE
+      include
+    )
+    target_link_libraries(imu_sync_test PRIVATE
+      GTest::gtest_main
+      gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+    )
+    add_dependencies(imu_sync_test ArduPilotPlugin)
+    gtest_discover_tests(imu_sync_test
+      PROPERTIES
+        ENVIRONMENT "GZ_SIM_SYSTEM_PLUGIN_PATH=$<TARGET_FILE_DIR:ArduPilotPlugin>"
+        ENVIRONMENT_MODIFICATION "GZ_PARTITION=set:imu_sync_test"
+        TIMEOUT 120
+    )
+  else()
+    message(STATUS "GTest not found, tests are not built")
+  endif()
+endif()
 
 # --------------------------------------------------------------------------- #
 # Compiler warnings.

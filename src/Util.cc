@@ -17,6 +17,8 @@
 
 #include "Util.hh"
 
+#include <algorithm>
+#include <chrono>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -113,6 +115,33 @@ Entity JointByName(EntityComponentManager &_ecm,
 
   return joint;
 };
+
+//////////////////////////////////////////////////
+std::chrono::steady_clock::duration SensorUpdatePeriod(double _rate)
+{
+  using std::chrono::steady_clock;
+  if (_rate <= 0.0)
+  {
+    return steady_clock::duration::zero();
+  }
+  const auto period = std::chrono::duration_cast<steady_clock::duration>(
+      std::chrono::duration<double>(1.0 / _rate));
+  // gz-sensors clamps rates finer than the clock resolution to one tick
+  return std::max(period, steady_clock::duration{1});
+}
+
+//////////////////////////////////////////////////
+bool SensorSampleDue(
+    const std::chrono::steady_clock::duration &_stamp,
+    const std::chrono::steady_clock::duration &_simTime,
+    const std::chrono::steady_clock::duration &_period)
+{
+  if (_period <= std::chrono::steady_clock::duration::zero())
+  {
+    return true;
+  }
+  return _simTime / _period != _stamp / _period;
+}
 
 }
 }  // namespace sim

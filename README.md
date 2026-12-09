@@ -372,6 +372,10 @@ The `cppcheck` and `check-sdf` hooks need `cppcheck` and Gazebo installed,
 skip them with `SKIP=cppcheck,check-sdf` otherwise. The SDF files can also be
 checked directly with `scripts/check_sdf.sh [file.sdf ...]`.
 
+The unit tests are built when GoogleTest is installed
+(`sudo apt install libgtest-dev`) and run with `ctest` from the build
+directory.
+
 ## Troubleshooting
 
 For issues concerning installing and running Gazebo on your platform please
