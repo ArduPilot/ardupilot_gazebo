@@ -307,16 +307,23 @@ class gz::sim::systems::ArduPilotPluginPrivate
     }
     {
       std::lock_guard<std::mutex> lock(this->imuMsgMutex);
+      if (!imuMsgValid)
+      {
+        // a timeout before the first sample says nothing about the schedule
+        imuWaitDisabled = false;
+      }
       imuMsg = _msg;
       imuMsgValid = true;
-      imuStalled = false;
     }
     this->imuCv.notify_all();
   }
 
-  /// \brief Set when an expected IMU sample did not arrive, so steps do not
-  ///        wait for a sensor that has stopped publishing. Cleared by ImuCb().
-  public: bool imuStalled{false};
+  /// \brief Set when an expected IMU sample did not arrive. The state then
+  ///        uses the latest IMU sample until Reset(), so a sensor that
+  ///        stopped publishing, or one whose schedule imuPeriod does not
+  ///        match, costs a single timeout. Cleared by the first sample if
+  ///        set before it.
+  public: bool imuWaitDisabled{false};
 
   /// \brief Signalled by ImuCb() when an IMU data message arrives.
   public: std::condition_variable imuCv;
@@ -331,7 +338,7 @@ class gz::sim::systems::ArduPilotPluginPrivate
   public: void WaitForImu(const std::chrono::steady_clock::duration &_simTime)
   {
     std::unique_lock<std::mutex> lock(this->imuMsgMutex);
-    if (this->imuStalled)
+    if (this->imuWaitDisabled)
     {
       return;
     }
@@ -347,21 +354,28 @@ class gz::sim::systems::ArduPilotPluginPrivate
       }
       // a gz-sensors sensor publishes at the first step at or after each
       // multiple of its update period, so no sample is due at _simTime if
-      // no multiple lies in (stamp, _simTime]
+      // no multiple lies in (stamp, _simTime]. gz-sensors before 8.3.0
+      // (Harmonic), 9.3.0 (Ionic) and 10.2.0 (Jetty) truncate the period to
+      // milliseconds, so this only holds there for a whole number of
+      // milliseconds.
       return this->imuPeriod.count() > 0 &&
           _simTime / this->imuPeriod == stamp / this->imuPeriod;
     };
-    // The wait is normally well under a millisecond. The timeout (in wall
-    // time, so not tied to the sensor period) only catches a sensor that
-    // has stopped publishing: stop waiting for it until it publishes again.
+    // The wait is normally well under a millisecond. The timeout is in wall
+    // time, so not tied to the sensor period, and only catches a sample that
+    // never comes.
     if (!this->imuCv.wait_for(lock, std::chrono::milliseconds(100), received))
     {
-      this->imuStalled = true;
-      gzwarn << "[" << this->modelName << "] "
+      this->imuWaitDisabled = true;
+      gzwarn << this->LogPrefix()
              << "IMU sample for sim time "
              << std::chrono::duration<double>(_simTime).count()
-             << " s not received, not waiting for the IMU until it"
-             << " publishes again.\n";
+             << " s not received, "
+             << (this->imuMsgValid ?
+                 "sending the latest IMU sample from now on. With gz-sensors"
+                 " older than 8.3.0 / 9.3.0 / 10.2.0, use an IMU update rate"
+                 " whose period is a whole number of milliseconds.\n" :
+                 "not waiting for the IMU until its first sample.\n");
     }
   }
 
@@ -549,6 +563,10 @@ void gz::sim::systems::ArduPilotPlugin::Reset(const UpdateInfo &/*_info*/,
 
   // the pending state is of a step before the reset
   this->dataPtr->pendingStateTime.reset();
+  {
+    std::lock_guard<std::mutex> lock(this->dataPtr->imuMsgMutex);
+    this->dataPtr->imuWaitDisabled = false;
+  }
 
   if (!_ecm.EntityHasComponentType(this->dataPtr->imuLink,
       components::WorldPose::typeId))
