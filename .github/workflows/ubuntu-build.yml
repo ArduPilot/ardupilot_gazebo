@@ -41,6 +41,7 @@ jobs:
           git
           sudo apt update && sudo apt install --no-install-recommends -y \
           cppzmq-dev \
+          libgtest-dev \
           rapidjson-dev \
           libopencv-dev \
           libunwind-dev \
@@ -75,6 +76,11 @@ jobs:
           mkdir build && cd build
           cmake .. -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           make -j4
+
+      - name: Run tests
+        working-directory: build
+        run: |
+          ctest --output-on-failure --no-tests=error
 
       - name: Check SDF files
         run: |
