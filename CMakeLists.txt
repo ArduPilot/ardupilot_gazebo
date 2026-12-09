@@ -175,6 +175,26 @@ if(BUILD_TESTING)
     gtest_discover_tests(sensor_schedule_test
       PROPERTIES ENVIRONMENT "GZ_PARTITION=sensor_schedule_test"
     )
+
+    # Runs the plugin in a server with a fake ArduPilot SITL
+    add_executable(imu_sync_test
+      tests/imu_sync_test.cc
+      src/SocketUDP.cc
+    )
+    target_include_directories(imu_sync_test PRIVATE
+      include
+    )
+    target_link_libraries(imu_sync_test PRIVATE
+      GTest::gtest_main
+      gz-sim${GZ_SIM_VER}::gz-sim${GZ_SIM_VER}
+    )
+    add_dependencies(imu_sync_test ArduPilotPlugin)
+    gtest_discover_tests(imu_sync_test
+      PROPERTIES
+        ENVIRONMENT "GZ_SIM_SYSTEM_PLUGIN_PATH=$<TARGET_FILE_DIR:ArduPilotPlugin>"
+        ENVIRONMENT_MODIFICATION "GZ_PARTITION=set:imu_sync_test"
+        TIMEOUT 120
+    )
   else()
     message(STATUS "GTest not found, tests are not built")
   endif()
