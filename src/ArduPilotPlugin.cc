@@ -315,18 +315,8 @@ class gz::sim::systems::ArduPilotPluginPrivate
         return false;
       }
       const auto stamp = gz::msgs::Convert(this->imuMsg.header().stamp());
-      if (stamp >= _simTime)
-      {
-        return true;
-      }
-      // a gz-sensors sensor publishes at the first step at or after each
-      // multiple of its update period, so no sample is due at _simTime if
-      // no multiple lies in (stamp, _simTime]. gz-sensors before 8.3.0
-      // (Harmonic), 9.3.0 (Ionic) and 10.2.0 (Jetty) truncate the period to
-      // milliseconds, so this only holds there for a whole number of
-      // milliseconds.
-      return this->imuPeriod.count() > 0 &&
-          _simTime / this->imuPeriod == stamp / this->imuPeriod;
+      return stamp >= _simTime ||
+          !SensorSampleDue(stamp, _simTime, this->imuPeriod);
     };
     // The wait is normally well under a millisecond. The timeout is in wall
     // time, so not tied to the sensor period, and only catches a sample that
@@ -1236,15 +1226,9 @@ void gz::sim::systems::ArduPilotPlugin::PreUpdate(
             {
                 this->dataPtr->imuLink = parent;
 
-                const double imuRate = _ecm.Component<
-                    gz::sim::components::Imu>(imuEntity)->Data().UpdateRate();
-                if (imuRate > 0.0)
-                {
-                    // truncated to nanoseconds, as gz-sensors does
-                    this->dataPtr->imuPeriod = std::chrono::duration_cast<
-                        std::chrono::steady_clock::duration>(
-                            std::chrono::duration<double>(1.0 / imuRate));
-                }
+                this->dataPtr->imuPeriod = SensorUpdatePeriod(
+                    _ecm.Component<gz::sim::components::Imu>(imuEntity)
+                        ->Data().UpdateRate());
 
                 imuTopicName = gz::sim::scopedName(
                     imuEntity, _ecm) + "/imu";
