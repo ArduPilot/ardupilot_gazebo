@@ -251,6 +251,13 @@ class gz::sim::systems::ArduPilotPluginPrivate
   /// \brief Set true if have 32 servo channels
   public: bool have32Channels{false};
 
+  /// \brief Set true once Configure() has completed.
+  ///
+  /// Reset(), PreUpdate() and PostUpdate() do nothing until then, so a
+  /// plugin that failed to configure (no model, no world, no socket)
+  /// stays idle instead of running half-configured.
+  public: bool configured{false};
+
   /// \brief Have we initialized subscription to the IMU data yet?
   public: bool imuInitialized{false};
 
@@ -408,6 +415,11 @@ gz::sim::systems::ArduPilotPlugin::~ArduPilotPlugin()
 void gz::sim::systems::ArduPilotPlugin::Reset(const UpdateInfo &/*_info*/,
                                               EntityComponentManager &_ecm)
 {
+  if (!this->dataPtr->configured)
+  {
+    return;
+  }
+
   if (!_ecm.EntityHasComponentType(this->dataPtr->imuLink,
       components::WorldPose::typeId))
   {
@@ -537,6 +549,8 @@ void gz::sim::systems::ArduPilotPlugin::Configure(
         &gz::sim::systems::ArduPilotPluginPrivate::OnSignal,
         this->dataPtr.get(),
         std::placeholders::_1));
+
+  this->dataPtr->configured = true;
 
   gzlog << "[" << this->dataPtr->modelName << "] "
         << "ArduPilot ready to fly. The force will be with you" << "\n";
@@ -1026,6 +1040,11 @@ void gz::sim::systems::ArduPilotPlugin::PreUpdate(
     const gz::sim::UpdateInfo &_info,
     gz::sim::EntityComponentManager &_ecm)
 {
+    if (!this->dataPtr->configured)
+    {
+        return;
+    }
+
     // Per-instance flag: a function-local static would be shared by every
     // ArduPilotPlugin instance, so only the first vehicle in a multi-vehicle
     // world would set up its anemometer.
@@ -1299,6 +1318,11 @@ void gz::sim::systems::ArduPilotPlugin::PostUpdate(
     const gz::sim::UpdateInfo &_info,
     const gz::sim::EntityComponentManager &_ecm)
 {
+    if (!this->dataPtr->configured)
+    {
+        return;
+    }
+
     std::lock_guard<std::mutex> lock(this->dataPtr->mutex);
 
     // Publish the new state.
