@@ -328,6 +328,12 @@ class gz::sim::systems::ArduPilotPluginPrivate
   /// \brief Have we initialized subscription to the anemometer data yet?
   public: bool anemometerInitialized{false};
 
+  /// \brief Has this plugin instance tried to find its anemometer yet?
+  ///
+  /// The lookup is attempted once per instance, so a missing or invalid
+  /// anemometer is reported once rather than on every update.
+  public: bool anemometerInitAttempted{false};
+
   /// \brief A copy of the most recently received apparent wind message.
   public: gz::msgs::Vector3d anemometerMsg;
 
@@ -1020,12 +1026,14 @@ void gz::sim::systems::ArduPilotPlugin::PreUpdate(
     const gz::sim::UpdateInfo &_info,
     gz::sim::EntityComponentManager &_ecm)
 {
-    static bool calledInitAnemometerOnce{false};
+    // Per-instance flag: a function-local static would be shared by every
+    // ArduPilotPlugin instance, so only the first vehicle in a multi-vehicle
+    // world would set up its anemometer.
     if (!this->dataPtr->anemometerName.empty() &&
         !this->dataPtr->anemometerInitialized &&
-        !calledInitAnemometerOnce)
+        !this->dataPtr->anemometerInitAttempted)
     {
-        calledInitAnemometerOnce = true;
+        this->dataPtr->anemometerInitAttempted = true;
         std::string anemometerTopicName;
 
         // try scoped names first
@@ -1089,22 +1097,31 @@ void gz::sim::systems::ArduPilotPlugin::PreUpdate(
         {
             gzerr << "[" << this->dataPtr->modelName << "] "
                   << "anemometer [" << this->dataPtr->anemometerName
-                  << "] not found, abort ArduPilot plugin." << "\n";
-            return;
+                  << "] not found, windvane data will not be sent.\n";
         }
 
-        this->dataPtr->node.Subscribe(anemometerTopicName,
-            &gz::sim::systems::ArduPilotPluginPrivate::AnemometerCb,
-            this->dataPtr.get());
+        // Only use the anemometer when a valid sensor was found. Otherwise
+        // the plugin would subscribe to an empty topic and send windvane
+        // data computed from the wrong entity.
+        if (!anemometerTopicName.empty())
+        {
+            this->dataPtr->node.Subscribe(anemometerTopicName,
+                &gz::sim::systems::ArduPilotPluginPrivate::AnemometerCb,
+                this->dataPtr.get());
 
-        // Make sure that the anemometer entity has WorldPose
-        // and WorldLinearVelocity components, which we'll need later.
-        enableComponent<components::WorldPose>(
-            _ecm, this->dataPtr->anemometerEntity, true);
-        enableComponent<components::WorldLinearVelocity>(
-            _ecm, this->dataPtr->anemometerEntity, true);
+            // Make sure that the anemometer entity has WorldPose
+            // and WorldLinearVelocity components, which we'll need later.
+            enableComponent<components::WorldPose>(
+                _ecm, this->dataPtr->anemometerEntity, true);
+            enableComponent<components::WorldLinearVelocity>(
+                _ecm, this->dataPtr->anemometerEntity, true);
 
-        this->dataPtr->anemometerInitialized = true;
+            this->dataPtr->anemometerInitialized = true;
+        }
+        else
+        {
+            this->dataPtr->anemometerEntity = gz::sim::kNullEntity;
+        }
     }
 
     // This lookup is done in PreUpdate() because in Configure()
