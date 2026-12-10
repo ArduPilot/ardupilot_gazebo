@@ -1079,8 +1079,30 @@ void gz::sim::systems::ArduPilotPlugin::PreUpdate(
             if (_ecm.EntityHasComponentType(parent,
                 gz::sim::components::Link::typeId))
             {
-                anemometerTopicName = gz::sim::scopedName(
-                    this->dataPtr->anemometerEntity, _ecm) + "/anemometer";
+                // Subscribe where the anemometer system publishes. It records
+                // that topic in SensorTopic when it creates the sensor, which
+                // may not have happened yet this step. Until then apply its
+                // rule: the sensor's <topic> if set, else its scoped name +
+                // "/anemometer".
+                const auto *topicComp =
+                    _ecm.Component<gz::sim::components::SensorTopic>(
+                        this->dataPtr->anemometerEntity);
+                if (topicComp != nullptr && !topicComp->Data().empty())
+                {
+                    anemometerTopicName = topicComp->Data();
+                }
+                else
+                {
+                    anemometerTopicName =
+                        _ecm.Component<gz::sim::components::CustomSensor>(
+                            this->dataPtr->anemometerEntity)->Data().Topic();
+                    if (anemometerTopicName.empty())
+                    {
+                        anemometerTopicName = gz::sim::scopedName(
+                            this->dataPtr->anemometerEntity, _ecm) +
+                            "/anemometer";
+                    }
+                }
 
                 gzdbg << "Computed anemometers topic to be: "
                     << anemometerTopicName << ".\n";
