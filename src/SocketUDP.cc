@@ -26,8 +26,12 @@
 SocketUDP::SocketUDP(bool reuseaddress, bool blocking) {
     fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) {
+        // Report the error and leave the socket invalid rather than exit,
+        // which would terminate the host process (e.g. Gazebo).
+        // bind(), sendto() and recv() then fail and the caller handles it.
         perror("SocketUDP creation failed");
-        exit(EXIT_FAILURE);
+        fd = -1;
+        return;
     }
 
 #ifndef _WIN32
@@ -46,24 +50,31 @@ SocketUDP::SocketUDP(bool reuseaddress, bool blocking) {
 
 SocketUDP::~SocketUDP() {
     if (fd != -1) {
+#ifdef _WIN32
+        closesocket(fd);
+#else
         ::close(fd);
+#endif
         fd = -1;
     }
 }
 
 
 bool SocketUDP::bind(const char *address, uint16_t port) {
+    if (fd < 0) {
+        return false;
+    }
+
     struct sockaddr_in server_addr{};
     make_sockaddr(address, port, server_addr);
 
+    // On failure the socket is left open: it is still owned by this object
+    // and closed by the destructor. Closing it here left a stale descriptor
+    // that the destructor closed a second time, possibly after the number
+    // had been reused by another socket or file in the process.
     if (::bind(fd, reinterpret_cast<sockaddr *>(&server_addr),
                sizeof(server_addr)) != 0) {
         perror("SocketUDP Bind failed");
-#ifdef _WIN32
-        closesocket(fd);
-#else
-        close(fd);
-#endif
         return false;
     }
     return true;
@@ -71,12 +82,18 @@ bool SocketUDP::bind(const char *address, uint16_t port) {
 
 
 bool SocketUDP::set_reuseaddress() {
+    if (fd < 0) {
+        return false;
+    }
     int one = 1;
     return (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) != -1);
 }
 
 
 bool SocketUDP::set_blocking(bool blocking) {
+    if (fd < 0) {
+        return false;
+    }
     int fcntl_ret;
 #ifdef _WIN32
     u_long mode = blocking ? 0 : 1;
@@ -94,6 +111,10 @@ bool SocketUDP::set_blocking(bool blocking) {
 
 ssize_t SocketUDP::sendto(const void *buf, size_t size, const char *address,
                           uint16_t port) {
+    if (fd < 0) {
+        return -1;
+    }
+
     struct sockaddr_in sockaddr_out{};
     make_sockaddr(address, port, sockaddr_out);
 
@@ -125,6 +146,10 @@ void SocketUDP::get_client_address(std::string &ip_addr, uint16_t &port) {
 
 
 bool SocketUDP::pollin(uint32_t timeout_ms) {
+    if (fd < 0) {
+        return false;
+    }
+
     fd_set fds;
     struct timeval tv;
 
