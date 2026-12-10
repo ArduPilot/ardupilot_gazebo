@@ -60,6 +60,11 @@ SocketUDP::~SocketUDP() {
 }
 
 
+bool SocketUDP::is_open() const {
+    return fd >= 0;
+}
+
+
 bool SocketUDP::bind(const char *address, uint16_t port) {
     if (fd < 0) {
         return false;
