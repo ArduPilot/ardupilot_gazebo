@@ -23,9 +23,9 @@ The project comprises a Gazebo plugin to connect to ArduPilot SITL
 
 ## Prerequisites
 
-Gazebo Harmonic (LTS) and Gazebo Jetty (LTS) are supported and built in CI
-on Ubuntu 24.04 (Noble). Harmonic is the default and also runs on
-Ubuntu 22.04 (Jammy); Jetty needs Ubuntu 24.04 or later.
+Gazebo Jetty (LTS) and Gazebo Harmonic (LTS) are supported and built in CI
+on Ubuntu 24.04 (Noble). Jetty is the default and needs Ubuntu 24.04 or
+later; on Ubuntu 22.04 (Jammy) use Harmonic and set `GZ_VERSION=harmonic`.
 Garden reached end of life in November 2024 and Ionic does in December 2026:
 the build still accepts `GZ_VERSION=garden` and `GZ_VERSION=ionic`, but
 they are no longer tested.
@@ -34,8 +34,8 @@ support required by the `ogre2` render engine. Gazebo and ArduPilot SITL
 will also run on macOS (Big Sur, Monterey and Ventura; Intel and M1 devices).
 
 Follow the instructions for a binary install of
-[Gazebo Harmonic](https://gazebosim.org/docs/harmonic/install) or
-[Gazebo Jetty](https://gazebosim.org/docs/jetty/install)
+[Gazebo Jetty](https://gazebosim.org/docs/jetty/install) or
+[Gazebo Harmonic](https://gazebosim.org/docs/harmonic/install)
 and verify that Gazebo is running correctly.
 
 Set up an [ArduPilot development environment](https://ardupilot.org/dev/index.html).
@@ -58,6 +58,8 @@ sudo apt install libgz-sim8-dev rapidjson-dev
 sudo apt install libopencv-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-gl
 ```
 
+Set `GZ_VERSION=harmonic` when building.
+
 #### Jetty (apt)
 
 Manual - Gazebo Jetty Dependencies:
@@ -68,7 +70,7 @@ sudo apt install libgz-sim10-dev rapidjson-dev
 sudo apt install libopencv-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-gl
 ```
 
-Set `GZ_VERSION=jetty` when building, Harmonic is the default.
+Jetty is the default, so `GZ_VERSION` can be left unset.
 
 #### Garden (apt, end of life)
 
