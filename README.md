@@ -23,15 +23,19 @@ The project comprises a Gazebo plugin to connect to ArduPilot SITL
 
 ## Prerequisites
 
-Gazebo Garden or Harmonic is supported on Ubuntu 22.04 (Jammy).
-Harmonic is recommended.
-If you are running Ubuntu as a virtual machine you will need at least
-Ubuntu 20.04 in order to have the OpenGL support required for the
-`ogre2` render engine. Gazebo and ArduPilot SITL will also run on macOS
-(Big Sur, Monterey and Venturua; Intel and M1 devices).
+Gazebo Harmonic (LTS) and Gazebo Jetty (LTS) are supported and built in CI
+on Ubuntu 24.04 (Noble). Harmonic is the default and also runs on
+Ubuntu 22.04 (Jammy); Jetty needs Ubuntu 24.04 or later.
+Garden reached end of life in November 2024 and Ionic does in December 2026:
+the build still accepts `GZ_VERSION=garden` and `GZ_VERSION=ionic`, but
+they are no longer tested.
+If you are running Ubuntu as a virtual machine, it needs the OpenGL
+support required by the `ogre2` render engine. Gazebo and ArduPilot SITL
+will also run on macOS (Big Sur, Monterey and Ventura; Intel and M1 devices).
 
 Follow the instructions for a binary install of
-[Gazebo Garden](https://gazebosim.org/docs/garden/install) or [Gazebo Harmonic](https://gazebosim.org/docs/harmonic/install) or [Gazebo Ionic](https://gazebosim.org/docs/ionic/install)
+[Gazebo Harmonic](https://gazebosim.org/docs/harmonic/install) or
+[Gazebo Jetty](https://gazebosim.org/docs/jetty/install)
 and verify that Gazebo is running correctly.
 
 Set up an [ArduPilot development environment](https://ardupilot.org/dev/index.html).
@@ -43,16 +47,6 @@ the [MAVProxy GCS](https://ardupilot.org/mavproxy/index.html).
 Install additional dependencies:
 
 ### Ubuntu
-
-#### Garden (apt)
-
-Manual - Gazebo Garden Dependencies:
-
-```bash
-sudo apt update
-sudo apt install libgz-sim7-dev rapidjson-dev
-sudo apt install libopencv-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-gl
-```
 
 #### Harmonic (apt)
 
@@ -76,17 +70,31 @@ sudo apt install libopencv-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-
 
 Set `GZ_VERSION=jetty` when building, Harmonic is the default.
 
+#### Garden (apt, end of life)
+
+Manual - Gazebo Garden Dependencies:
+
+```bash
+sudo apt update
+sudo apt install libgz-sim7-dev rapidjson-dev
+sudo apt install libopencv-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-gl
+```
+
+Set `GZ_VERSION=garden` when building.
+
 #### Rosdep
 
 Use rosdep with
 [osrf's rosdep rules](https://github.com/osrf/osrf-rosdep?tab=readme-ov-file#1-use-rosdep-to-resolve-gazebo-libraries)
 to manage all dependencies. This is driven off of the environment variable `GZ_VERSION`.
+osrf's rules define the Garden and Harmonic dependencies only; for Jetty,
+use the apt instructions above.
 
 ```bash
-export GZ_VERSION=harmonic # or garden or ionic
+export GZ_VERSION=harmonic # or garden
 sudo bash -c 'wget https://raw.githubusercontent.com/osrf/osrf-rosdep/master/gz/00-gazebo.list -O /etc/ros/rosdep/sources.list.d/00-gazebo.list'
 rosdep update
-rosdep resolve gz-harmonic # or gz-garden or gz-ionic
+rosdep resolve gz-harmonic # or gz-garden
 # Navigate to your ROS workspace before the next command.
 rosdep install --from-paths src --ignore-src -y
 ```
