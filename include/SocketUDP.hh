@@ -49,6 +49,11 @@ public:
     SocketUDP(const SocketUDP &) = delete;
     SocketUDP &operator=(const SocketUDP &) = delete;
 
+    /// \brief Was the socket created successfully?
+    ///
+    /// When it was not, every other method fails without touching it.
+    bool is_open() const;
+
     /// \brief Bind socket to address and port.
     bool bind(const char *address, uint16_t port);
 
