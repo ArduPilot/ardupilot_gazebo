@@ -1287,6 +1287,15 @@ bool gz::sim::systems::ArduPilotPlugin::InitSockets(sdf::ElementPtr _sdf) const
             << " connection is auto detected\n";
     }
 
+    // the socket is created with the plugin, before Configure: report a
+    // creation failure here, where the plugin can stop cleanly
+    if (!this->dataPtr->sock.is_open())
+    {
+        gzerr << "[" << this->dataPtr->modelName << "] "
+            << "failed to create the UDP socket, aborting plugin.\n";
+        return false;
+    }
+
     // bind the socket
     if (!this->dataPtr->sock.bind(this->dataPtr->fdm_address.c_str(),
         this->dataPtr->fdm_port_in))
