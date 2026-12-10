@@ -1107,8 +1107,8 @@ void gz::sim::systems::ArduPilotPlugin::PreUpdate(
         this->dataPtr->anemometerInitialized = true;
     }
 
-    // This lookup is done in PreUpdate() because in Configure()
-    // it's not possible to get the fully qualified topic name we want
+    // This lookup is done in PreUpdate() because in Configure() the model
+    // is not attached to the world yet, so its scoped name is incomplete
     if (!this->dataPtr->imuInitialized)
     {
         // Set unconditionally because we're only going to try this once.
@@ -1167,8 +1167,27 @@ void gz::sim::systems::ArduPilotPlugin::PreUpdate(
             {
                 this->dataPtr->imuLink = parent;
 
-                imuTopicName = gz::sim::scopedName(
-                    imuEntity, _ecm) + "/imu";
+                // Subscribe where the IMU system publishes. It records that
+                // topic in SensorTopic when it creates the sensor, which may
+                // not have happened yet this step. Until then apply its rule:
+                // the sensor's <topic> if set, else its scoped name + "/imu".
+                const auto *topicComp =
+                    _ecm.Component<gz::sim::components::SensorTopic>(
+                        imuEntity);
+                if (topicComp != nullptr && !topicComp->Data().empty())
+                {
+                    imuTopicName = topicComp->Data();
+                }
+                else
+                {
+                    imuTopicName = _ecm.Component<gz::sim::components::Imu>(
+                        imuEntity)->Data().Topic();
+                    if (imuTopicName.empty())
+                    {
+                        imuTopicName = gz::sim::scopedName(
+                            imuEntity, _ecm) + "/imu";
+                    }
+                }
 
                 gzdbg << "Computed IMU topic to be: "
                     << imuTopicName << std::endl;
