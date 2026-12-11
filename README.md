@@ -128,14 +128,16 @@ export GZ_SIM_RESOURCE_PATH=$HOME/ardupilot_gazebo/models:$HOME/ardupilot_gazebo
 
 #### .bashrc or .zshrc
 
-Assuming that you have cloned the repository to `$HOME/ardupilot_gazebo`:
+Assuming that you have cloned the repository to `$HOME/ardupilot_gazebo`,
+set `gazebo_shell_rc` to the startup file for your shell:
 
 ```bash
-echo 'export GZ_SIM_SYSTEM_PLUGIN_PATH=$HOME/ardupilot_gazebo/build:${GZ_SIM_SYSTEM_PLUGIN_PATH}' >> ~/.bashrc
-echo 'export GZ_SIM_RESOURCE_PATH=$HOME/ardupilot_gazebo/models:$HOME/ardupilot_gazebo/worlds:${GZ_SIM_RESOURCE_PATH}' >> ~/.bashrc
+gazebo_shell_rc="$HOME/.bashrc"  # Use "$HOME/.zshrc" for Zsh (the macOS default).
+echo 'export GZ_SIM_SYSTEM_PLUGIN_PATH=$HOME/ardupilot_gazebo/build:${GZ_SIM_SYSTEM_PLUGIN_PATH}' >> "$gazebo_shell_rc"
+echo 'export GZ_SIM_RESOURCE_PATH=$HOME/ardupilot_gazebo/models:$HOME/ardupilot_gazebo/worlds:${GZ_SIM_RESOURCE_PATH}' >> "$gazebo_shell_rc"
 ```
 
-Reload your terminal with `source ~/.bashrc` (or `source ~/.zshrc` on macOS).
+Reload the startup file with `source "$gazebo_shell_rc"`.
 
 ## Usage
 
