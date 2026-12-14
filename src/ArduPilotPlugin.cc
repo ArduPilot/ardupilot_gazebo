@@ -368,8 +368,46 @@ class gz::sim::systems::ArduPilotPluginPrivate
   public: int connectionTimeoutCount{0};
 
   /// \brief Max number of consecutive missed ArduPilot controller
-  ///        messages before timeout
+  ///        messages before timeout. Without lock-step the controller
+  ///        is then declared offline; with lock-step the last state
+  ///        is resent and the simulation keeps waiting.
   public: int connectionTimeoutMaxCount{0};
+
+  /// \brief Wall-clock time of the last servo frame accepted from
+  ///        the ArduPilot controller.
+  public: std::chrono::steady_clock::time_point lastServoFrameTime;
+
+  /// \brief True once a lock-step wait for the ArduPilot controller
+  ///        has been reported, so it is reported once per wait.
+  public: bool lockStepWaitReported{false};
+
+  /// \brief Report the start or the end of a lock-step wait for the
+  ///        ArduPilot controller, once each, with the time since the
+  ///        last servo frame.
+  /// \param[in] _waiting True when a wait starts, false when it ends.
+  public: void ReportLockStepWait(bool _waiting)
+  {
+    if (_waiting == this->lockStepWaitReported)
+    {
+      return;
+    }
+    this->lockStepWaitReported = _waiting;
+    const auto waitedMs = std::chrono::duration_cast<
+        std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - this->lastServoFrameTime).count();
+    if (_waiting)
+    {
+      gzwarn << "[" << this->modelName << "] "
+          << "No servo frame from ArduPilot for " << waitedMs
+          << " ms, resending the last state."
+          << " Lock-step: the simulation waits until ArduPilot answers.\n";
+    }
+    else
+    {
+      gzmsg << "[" << this->modelName << "] "
+          << "ArduPilot answered again after " << waitedMs << " ms\n";
+    }
+  }
 
   /// \brief Transform from model orientation to x-forward and z-up
   public: gz::math::Pose3d modelXYZToAirplaneXForwardZDown;
@@ -528,7 +566,11 @@ void gz::sim::systems::ArduPilotPlugin::Configure(
     return;
   }
 
-  // Missed update count before we declare arduPilotOnline status false
+  // Number of consecutive missed servo frames, once ArduPilot is online,
+  // before acting on it. Without lock-step, ArduPilot is then declared
+  // offline and the motor commands are reset. With lock-step, the last
+  // state is resent instead and the simulation keeps waiting for ArduPilot,
+  // so this only sets how often the state is resent.
   this->dataPtr->connectionTimeoutMaxCount =
     sdfClone->Get("connectionTimeoutMaxCount", 10).first;
 
@@ -1639,6 +1681,7 @@ bool gz::sim::systems::ArduPilotPlugin::ReceiveServoPacket()
                 // for lock-step resend last state rather than time out
                 if (this->dataPtr->isLockStep)
                 {
+                    this->dataPtr->ReportLockStepWait(true);
                     this->SendState();
                 }
                 else
@@ -1740,6 +1783,10 @@ bool gz::sim::systems::ArduPilotPlugin::ReceiveServoPacket()
 
     // reset the connection timeout so we don't accumulate
     this->dataPtr->connectionTimeoutCount = 0;
+
+    // report the end of a lock-step wait, if one was reported
+    this->dataPtr->ReportLockStepWait(false);
+    this->dataPtr->lastServoFrameTime = std::chrono::steady_clock::now();
 
     this->UpdateMotorCommands(pkt_pwm);
 
