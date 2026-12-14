@@ -229,6 +229,7 @@ plugin element:
   <use_basic_pipeline>true</use_basic_pipeline>
   <use_cuda>false</use_cuda>
   <use_vaapi>true</use_vaapi>
+  <auto_start_stream>false</auto_start_stream>
 </plugin>
 ```
 
@@ -241,6 +242,11 @@ encoder `x264enc` from `gstreamer1.0-plugins-ugly`.
 
 The `<image_topic>` and `<enable_topic>` parameters are deduced from the
 topic name for the camera sensor, but may be overriden if required.
+
+Streaming starts when `true` is published on the enable topic. Set
+`<auto_start_stream>` to true to start it with the first camera image
+instead, for example in launch files or containers. Publishing `false` and
+`true` on the enable topic still stops and restarts it.
 
 The `gimbal.sdf` world includes a 3 degrees of freedom gimbal with a
 zoomable camera. To start streaming:

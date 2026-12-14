@@ -216,6 +216,17 @@ void GstCameraPlugin::Configure(
         impl->enableTopic = _sdf->Get<std::string>("enable_topic");
     }
 
+    // Start on the first camera image, as if enabled on the enable topic.
+    // The image and enable subscriptions are only made in PreUpdate, so
+    // nothing reads or changes the request before then.
+    if (_sdf->HasElement("auto_start_stream") &&
+        _sdf->Get<bool>("auto_start_stream"))
+    {
+        impl->requestedStartStreaming = true;
+        gzmsg << "GstCameraPlugin: streaming starts with the first camera "
+                 "image (auto_start_stream)" << std::endl;
+    }
+
     //! @note subscriptions are deferred to Pre-Update as the enclosing
     //  sensor must be fully initialised before entity - component queries
     //  for topics names etc. to succeed.
