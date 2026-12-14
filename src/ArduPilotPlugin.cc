@@ -594,7 +594,7 @@ void gz::sim::systems::ArduPilotPlugin::Configure(
 
   this->dataPtr->configured = true;
 
-  gzlog << "[" << this->dataPtr->modelName << "] "
+  gzmsg << "[" << this->dataPtr->modelName << "] "
         << "ArduPilot ready to fly. The force will be with you" << "\n";
 }
 
@@ -1439,7 +1439,7 @@ bool gz::sim::systems::ArduPilotPlugin::InitSockets(sdf::ElementPtr _sdf) const
             << " aborting plugin.\n";
         return false;
     }
-    gzlog << "[" << this->dataPtr->modelName << "] "
+    gzmsg << "[" << this->dataPtr->modelName << "] "
         << "flight dynamics model @ "
         << this->dataPtr->fdm_address << ":" << this->dataPtr->fdm_port_in
         << "\n";
@@ -1735,7 +1735,7 @@ bool gz::sim::systems::ArduPilotPlugin::ReceiveServoPacket()
     {
         this->dataPtr->arduPilotOnline = true;
 
-        gzlog << "[" << this->dataPtr->modelName << "] "
+        gzmsg << "[" << this->dataPtr->modelName << "] "
             << "Connected to ArduPilot controller @ "
             << this->dataPtr->fcu_address << ":" << this->dataPtr->fcu_port_out
             << "\n";
