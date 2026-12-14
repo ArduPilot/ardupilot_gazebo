@@ -34,17 +34,23 @@
 
 #include <gz/plugin/Register.hh>
 
+#include <gz/math/Matrix4.hh>
 #include <gz/rendering/Camera.hh>
 #include <gz/rendering/RenderEngine.hh>
 #include <gz/rendering/RenderingIface.hh>
 #include <gz/rendering/Scene.hh>
 
+#include <gz/sim/components/BoundingBoxCamera.hh>
 #include <gz/sim/components/Camera.hh>
+#include <gz/sim/components/DepthCamera.hh>
 #include <gz/sim/components/Model.hh>
 #include <gz/sim/components/Name.hh>
 #include <gz/sim/components/ParentEntity.hh>
 #include <gz/sim/components/Link.hh>
+#include <gz/sim/components/RgbdCamera.hh>
+#include <gz/sim/components/SegmentationCamera.hh>
 #include <gz/sim/components/Sensor.hh>
+#include <gz/sim/components/ThermalCamera.hh>
 #include <gz/sim/components/World.hh>
 #include <gz/sim/rendering/Events.hh>
 #include "gz/sim/Events.hh"
@@ -64,6 +70,39 @@ namespace gz {
 namespace sim {
 inline namespace GZ_SIM_VERSION_NAMESPACE {
 namespace systems {
+
+namespace
+{
+//////////////////////////////////////////////////
+/// \brief The SDF of a sensor held in a camera component of type
+///        ComponentT, if the entity has one.
+/// \param[out] _typeId The component type, set when found.
+template <typename ComponentT>
+sdf::Sensor *SensorSdf(
+    EntityComponentManager &_ecm, Entity _entity, ComponentTypeId &_typeId)
+{
+  auto *comp = _ecm.Component<ComponentT>(_entity);
+  if (!comp)
+    return nullptr;
+  _typeId = ComponentT::typeId;
+  return &comp->Data();
+}
+
+//////////////////////////////////////////////////
+/// \brief Perspective projection matrix for a horizontal field of view,
+///        in the OpenGL convention gz-rendering uses.
+math::Matrix4d PerspectiveProjection(
+    double _hfov, double _aspectRatio, double _near, double _far)
+{
+  const double scale = 1.0 / std::tan(_hfov / 2.0);
+  const double invDepth = 1.0 / (_far - _near);
+  return math::Matrix4d(
+      scale, 0.0, 0.0, 0.0,
+      0.0, scale * _aspectRatio, 0.0, 0.0,
+      0.0, 0.0, -(_far + _near) * invDepth, -2.0 * _far * _near * invDepth,
+      0.0, 0.0, -1.0, 0.0);
+}
+}  // namespace
 
 //////////////////////////////////////////////////
 class CameraZoomPlugin::Impl
@@ -103,6 +142,31 @@ class CameraZoomPlugin::Impl
 
     return std::optional<sim::Entity>(parent->Data());
   }
+
+  /// \brief How a new field of view reaches the rendering camera.
+  public: enum class ZoomMethod
+  {
+    /// \brief rendering::Camera::SetHFOV is enough.
+    kHfov,
+    /// \brief The rendering camera sets its field of view once, when it
+    ///        creates its render texture, so SetHFOV has no effect later.
+    ///        It applies a custom projection matrix every frame instead.
+    ///        Not used for depth and RGBD cameras: with a custom projection
+    ///        their point cloud comes out about 11% too wide.
+    kProjection,
+  };
+
+  /// \brief Get the SDF of the camera sensor, and set sensorTypeId and
+  ///        zoomMethod for its type.
+  /// \return nullptr if the sensor is not a camera, thermal, segmentation
+  ///         or boundingbox_camera sensor.
+  public: sdf::Sensor *CameraSdf(EntityComponentManager &_ecm);
+
+  /// \brief Type of the component holding the camera sensor SDF.
+  public: ComponentTypeId sensorTypeId{kComponentTypeIdInvalid};
+
+  /// \brief How a new field of view reaches the rendering camera.
+  public: ZoomMethod zoomMethod{ZoomMethod::kHfov};
 
   /// \brief World occupied by the parent model.
   public: World world{kNullEntity};
@@ -164,6 +228,10 @@ class CameraZoomPlugin::Impl
 
   /// \brief Pointer to the rendering camera
   public: rendering::CameraPtr camera;
+
+  /// \brief For a bounding box camera, the regular camera that renders the
+  ///        image its boxes are drawn on. Zoomed together with camera.
+  public: rendering::CameraPtr imageCamera;
 
   /// \brief Convert from focal length to FOV for a rectilinear lens
   /// \ref https://en.wikipedia.org/wiki/Focal_length
@@ -238,6 +306,47 @@ void CameraZoomPlugin::Impl::InitialiseCamera()
       return;
     }
   }
+
+  // gz-sensors renders a bounding box camera's image with a second, regular
+  // camera named <sensor>_rgbCamera, and draws the boxes on it.
+  if (this->sensorTypeId == components::BoundingBoxCamera::typeId &&
+      !this->imageCamera)
+  {
+    const std::string imageCameraName = this->cameraName + "_rgbCamera";
+    this->imageCamera = std::dynamic_pointer_cast<rendering::Camera>(
+        this->scene->SensorByName(imageCameraName));
+    if (!this->imageCamera)
+    {
+      gzerr << "Unable to find camera: [" << imageCameraName << "]."
+            << std::endl;
+      // try again on the next update
+      this->camera.reset();
+    }
+  }
+}
+
+//////////////////////////////////////////////////
+sdf::Sensor *CameraZoomPlugin::Impl::CameraSdf(EntityComponentManager &_ecm)
+{
+  const Entity entity = this->cameraSensorEntity;
+  ComponentTypeId &typeId = this->sensorTypeId;
+  if (auto *sensor = SensorSdf<components::Camera>(_ecm, entity, typeId))
+  {
+    this->zoomMethod = ZoomMethod::kHfov;
+    return sensor;
+  }
+  sdf::Sensor *sensor = nullptr;
+  if ((sensor = SensorSdf<components::ThermalCamera>(
+          _ecm, entity, typeId)) ||
+      (sensor = SensorSdf<components::SegmentationCamera>(
+          _ecm, entity, typeId)) ||
+      (sensor = SensorSdf<components::BoundingBoxCamera>(
+          _ecm, entity, typeId)))
+  {
+    this->zoomMethod = ZoomMethod::kProjection;
+    return sensor;
+  }
+  return nullptr;
 }
 
 //////////////////////////////////////////////////
@@ -246,6 +355,7 @@ void CameraZoomPlugin::Impl::OnRenderTeardown()
   gzdbg << "CameraZoomPlugin disabled.\n";
 
   this->camera.reset();
+  this->imageCamera.reset();
   this->scene.reset();
   this->isValidConfig = false;
 }
@@ -348,13 +458,25 @@ void CameraZoomPlugin::Configure(
   }
 
   // The reference field of view is the sensor's own, at zoom 1.
-  auto *cameraComp = _ecm.Component<components::Camera>(_entity);
+  sdf::Sensor *sensorSdf = this->impl->CameraSdf(_ecm);
   const sdf::Camera *cameraSdf =
-      cameraComp ? cameraComp->Data().CameraSensor() : nullptr;
+      sensorSdf ? sensorSdf->CameraSensor() : nullptr;
   if (!cameraSdf)
   {
-    gzerr << "CameraZoomPlugin must be attached to a camera sensor. "
-             "Failed to initialize.\n";
+    if (_ecm.Component<components::DepthCamera>(_entity) ||
+        _ecm.Component<components::RgbdCamera>(_entity))
+    {
+      gzerr << "CameraZoomPlugin - zoom is not supported on depth_camera and "
+               "rgbd_camera sensors: gz-rendering only applies a new field "
+               "of view to them through a custom projection, and their point "
+               "cloud is then wrong. Failed to initialize.\n";
+    }
+    else
+    {
+      gzerr << "CameraZoomPlugin - zoom is supported on camera, thermal, "
+               "segmentation and boundingbox_camera sensors only. "
+               "Failed to initialize.\n";
+    }
     return;
   }
   this->impl->refHfov = cameraSdf->HorizontalFov().Radian();
@@ -423,8 +545,8 @@ void CameraZoomPlugin::PreUpdate(
   /// \todo(srmainwaring) replace with `gz::sim::Sensor` when available.
   // Entity cameraEntity = this->impl->cameraSensor.Entity();
   Entity cameraEntity = this->impl->cameraSensorEntity;
-  auto comp = _ecm.Component<components::Camera>(cameraEntity);
-  if (!comp)
+  sdf::Sensor *sensorSdf = this->impl->CameraSdf(_ecm);
+  if (!sensorSdf)
     return;
 
   if (this->impl->zoomChanged)
@@ -444,8 +566,7 @@ void CameraZoomPlugin::PreUpdate(
   }
 
   // Update component.
-  sdf::Sensor &sensor = comp->Data();
-  sdf::Camera *cameraSdf = sensor.CameraSensor();
+  sdf::Camera *cameraSdf = sensorSdf->CameraSensor();
   if (!cameraSdf)
     return;
 
@@ -492,11 +613,22 @@ void CameraZoomPlugin::PreUpdate(
       sensorWidth, newFocalLength);
   // Update rendering camera with the latest focal length.
   cameraSdf->SetHorizontalFov(newHfov);
-  _ecm.SetChanged(cameraEntity, components::Camera::typeId,
+  _ecm.SetChanged(cameraEntity, this->impl->sensorTypeId,
     ComponentState::OneTimeChange);
 
   // Update rendering camera.
   this->impl->camera->SetHFOV(newHfov);
+  if (this->impl->imageCamera)
+  {
+    this->impl->imageCamera->SetHFOV(newHfov);
+  }
+  if (this->impl->zoomMethod == Impl::ZoomMethod::kProjection)
+  {
+    this->impl->camera->SetProjectionMatrix(PerspectiveProjection(newHfov,
+        this->impl->camera->AspectRatio(),
+        this->impl->camera->NearClipPlane(),
+        this->impl->camera->FarClipPlane()));
+  }
 }
 
 //////////////////////////////////////////////////
