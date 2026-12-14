@@ -1728,7 +1728,7 @@ bool gz::sim::systems::ArduPilotPlugin::ReceiveServoPacket()
         && pkt_frame_count != this->dataPtr->fcu_frame_count + 1)
     {
         gzwarn << "Missed "
-            << pkt_frame_count - this->dataPtr->fcu_frame_count
+            << pkt_frame_count - this->dataPtr->fcu_frame_count - 1
             << " input frames\n";
     }
 
