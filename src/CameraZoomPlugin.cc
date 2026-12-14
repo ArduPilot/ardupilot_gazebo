@@ -127,7 +127,8 @@ class CameraZoomPlugin::Impl
   /// \brief Value of the most recently received zoom command.
   public: std::atomic<double> zoomCommand{1.0};
 
-  /// \brief Reference horizontal field of view (radians).
+  /// \brief Reference horizontal field of view (radians), at zoom 1.
+  ///        Set from the sensor's <horizontal_fov>.
   public: double refHfov{2.0};
 
   /// \brief Goal horizontal field of view (radians).
@@ -345,6 +346,19 @@ void CameraZoomPlugin::Configure(
              "Failed to initialize.\n";
     return;
   }
+
+  // The reference field of view is the sensor's own, at zoom 1.
+  auto *cameraComp = _ecm.Component<components::Camera>(_entity);
+  const sdf::Camera *cameraSdf =
+      cameraComp ? cameraComp->Data().CameraSensor() : nullptr;
+  if (!cameraSdf)
+  {
+    gzerr << "CameraZoomPlugin must be attached to a camera sensor. "
+             "Failed to initialize.\n";
+    return;
+  }
+  this->impl->refHfov = cameraSdf->HorizontalFov().Radian();
+  this->impl->goalHfov = this->impl->refHfov;
 
   // Parameters
   if (_sdf->HasElement("max_zoom"))
