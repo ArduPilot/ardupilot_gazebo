@@ -1679,7 +1679,8 @@ bool gz::sim::systems::ArduPilotPlugin::ReceiveServoPacket()
     uint16_t magic = this->dataPtr->have32Channels ? magic_32 : magic_16;
     if (magic != pkt_magic)
     {
-        gzwarn << "Incorrect protocol magic "
+        gzwarn << "[" << this->dataPtr->modelName << "] "
+            << "Incorrect protocol magic "
             << pkt_magic << " should be "
             << magic << "\n";
         return false;
@@ -1712,7 +1713,8 @@ bool gz::sim::systems::ArduPilotPlugin::ReceiveServoPacket()
     // check for duplicate frame
     else if (pkt_frame_count == this->dataPtr->fcu_frame_count)
     {
-        gzwarn << "Duplicate input frame\n";
+        gzwarn << "[" << this->dataPtr->modelName << "] "
+            << "Duplicate input frame (no. " << pkt_frame_count << ")\n";
 
         // for lock-step resend last state rather than ignore
         if (this->dataPtr->isLockStep)
@@ -1727,7 +1729,8 @@ bool gz::sim::systems::ArduPilotPlugin::ReceiveServoPacket()
     else if (wasOnline
         && pkt_frame_count != this->dataPtr->fcu_frame_count + 1)
     {
-        gzwarn << "Missed "
+        gzwarn << "[" << this->dataPtr->modelName << "] "
+            << "Missed "
             << pkt_frame_count - this->dataPtr->fcu_frame_count - 1
             << " input frames\n";
     }
