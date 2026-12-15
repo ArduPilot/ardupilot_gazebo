@@ -1551,8 +1551,10 @@ void gz::sim::systems::ArduPilotPlugin::ApplyMotorForces(
       }
       else if (this->dataPtr->controls[i].type == "EFFORT")
       {
+        // An effort is a force (or torque) whether or not useForce is set:
+        // only the JointForceCmd component is created for EFFORT controls.
         const double force = this->dataPtr->controls[i].cmd;
-        jvcComp->Data()[0] = force;
+        jfcComp->Data()[0] = force;
       }
       else
       {
