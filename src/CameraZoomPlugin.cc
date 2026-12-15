@@ -85,7 +85,9 @@ sdf::Sensor *SensorSdf(
 {
   auto *comp = _ecm.Component<ComponentT>(_entity);
   if (!comp)
+  {
     return nullptr;
+  }
   _typeId = ComponentT::typeId;
   return &comp->Data();
 }
@@ -104,6 +106,36 @@ math::Matrix4d PerspectiveProjection(
       0.0, 0.0, -(_far + _near) * invDepth, -2.0 * _far * _near * invDepth,
       0.0, 0.0, -1.0, 0.0);
 }
+
+//////////////////////////////////////////////////
+/// \brief Default zoom command topic of a camera, from its scoped name
+///        "<model>[::<nested model>...]::<link>::<sensor>", e.g.
+///        /model/alpha/model/gimbal/link/pitch_link/sensor/camera/zoom/cmd_zoom
+std::string ScopedZoomTopic(const std::string &_cameraName)
+{
+  std::vector<std::string> parts;
+  for (size_t start = 0;;)
+  {
+    const size_t end = _cameraName.find("::", start);
+    parts.push_back(_cameraName.substr(start, end - start));
+    if (end == std::string::npos)
+    {
+      break;
+    }
+    start = end + 2;
+  }
+  if (parts.size() < 3)
+  {
+    return "";
+  }
+  std::string topic;
+  for (size_t i = 0; i + 2 < parts.size(); ++i)
+  {
+    topic += "/model/" + parts[i];
+  }
+  return topic + "/link/" + parts[parts.size() - 2] +
+      "/sensor/" + parts.back() + "/zoom/cmd_zoom";
+}
 }  // namespace
 
 //////////////////////////////////////////////////
@@ -111,6 +143,10 @@ class CameraZoomPlugin::Impl
 {
   /// \brief Handle a zoom command.
   public: void OnZoom(const msgs::Double &_msg);
+
+  /// \brief Handle a zoom command on the deprecated topic: warn once, then
+  ///        handle it as any other.
+  public: void OnDeprecatedZoom(const msgs::Double &_msg);
 
   /// \brief Initialise the rendering camera.
   public: void InitialiseCamera();
@@ -140,7 +176,9 @@ class CameraZoomPlugin::Impl
         _ecm.Component<components::ParentEntity>(this->cameraSensorEntity);
 
     if (!parent)
+    {
       return std::nullopt;
+    }
 
     return std::optional<sim::Entity>(parent->Data());
   }
@@ -193,6 +231,13 @@ class CameraZoomPlugin::Impl
 
   /// \brief Name of the topic to subscribe to zoom commands.
   public: std::string zoomTopic;
+
+  /// \brief Former default zoom topic, /model/<model>/sensor/<sensor>/...,
+  ///        still subscribed to for now. Empty when <topic> is set.
+  public: std::string deprecatedZoomTopic;
+
+  /// \brief True once a command on the deprecated topic was reported.
+  public: std::atomic<bool> deprecatedZoomTopicReported{false};
 
   /// \brief Flag to mark if zoom command has changed.
   public: std::atomic<bool> zoomChanged{false};
@@ -271,6 +316,19 @@ void CameraZoomPlugin::Impl::OnZoom(const msgs::Double &_msg)
 {
   this->zoomCommand = _msg.data();
   this->zoomChanged = true;
+}
+
+//////////////////////////////////////////////////
+void CameraZoomPlugin::Impl::OnDeprecatedZoom(const msgs::Double &_msg)
+{
+  if (!this->deprecatedZoomTopicReported.exchange(true))
+  {
+    gzwarn << this->LogPrefix() << "zoom command on deprecated topic ["
+           << this->deprecatedZoomTopic << "], which every camera with the "
+           << "same model and sensor names shares. Use ["
+           << this->zoomTopic << "].\n";
+  }
+  this->OnZoom(_msg);
 }
 
 //////////////////////////////////////////////////
@@ -505,29 +563,46 @@ void CameraZoomPlugin::Configure(
     this->impl->slewRate = _sdf->Get<double>("slew_rate");
   }
 
-  // Configure zoom command topic.
+  // Configure zoom command topic: <topic>, or by default one that follows
+  // the camera's scoped name, so that each camera has its own.
   {
     std::vector<std::string> topics;
     if (_sdf->HasElement("topic"))
     {
       topics.push_back(_sdf->Get<std::string>("topic"));
     }
-    auto parentModelName = this->impl->parentModel.Name(_ecm);
-    /// \todo(srmainwaring) replace with `gz::sim::Sensor` when available.
-    // auto sensorName = this->impl->cameraSensor.Name(_ecm).value();
-    auto sensorName = this->impl->SensorName(_ecm).value();
-    topics.push_back("/model/" + parentModelName +
-        "/sensor/" + sensorName + "/zoom/cmd_zoom");
+    topics.push_back(ScopedZoomTopic(this->impl->cameraName));
     this->impl->zoomTopic = validTopic(topics);
+
+    // The former default, /model/<model>/sensor/<sensor>/zoom/cmd_zoom, is
+    // shared by every camera with the same model and sensor names, e.g. the
+    // gimbals of several vehicles. Keep it working for now, with a warning.
+    if (!_sdf->HasElement("topic"))
+    {
+      auto parentModelName = this->impl->parentModel.Name(_ecm);
+      /// \todo(srmainwaring) replace with `gz::sim::Sensor` when available.
+      auto sensorName = this->impl->SensorName(_ecm).value();
+      this->impl->deprecatedZoomTopic = validTopic({"/model/" +
+          parentModelName + "/sensor/" + sensorName + "/zoom/cmd_zoom"});
+    }
   }
 
   // Subscriptions.
   this->impl->node.Subscribe(
       this->impl->zoomTopic,
       &CameraZoomPlugin::Impl::OnZoom, this->impl.get());
-
   gzdbg << this->impl->LogPrefix() << "subscribing to messages on "
          << "[" << this->impl->zoomTopic << "]\n";
+
+  if (!this->impl->deprecatedZoomTopic.empty() &&
+      this->impl->deprecatedZoomTopic != this->impl->zoomTopic)
+  {
+    this->impl->node.Subscribe(
+        this->impl->deprecatedZoomTopic,
+        &CameraZoomPlugin::Impl::OnDeprecatedZoom, this->impl.get());
+    gzdbg << this->impl->LogPrefix() << "also subscribing to deprecated "
+           << "topic [" << this->impl->deprecatedZoomTopic << "]\n";
+  }
 
   // Connections
   this->impl->connections.push_back(
@@ -546,7 +621,9 @@ void CameraZoomPlugin::PreUpdate(
   GZ_PROFILE("CameraZoomPlugin::PreUpdate");
 
   if (!this->impl->isValidConfig)
+  {
     return;
+  }
 
   // Set up the render connection.
   if (!this->impl->camera)
@@ -560,7 +637,9 @@ void CameraZoomPlugin::PreUpdate(
   Entity cameraEntity = this->impl->cameraSensorEntity;
   sdf::Sensor *sensorSdf = this->impl->CameraSdf(_ecm);
   if (!sensorSdf)
+  {
     return;
+  }
 
   if (this->impl->zoomChanged)
   {
@@ -582,14 +661,18 @@ void CameraZoomPlugin::PreUpdate(
   // Update component.
   sdf::Camera *cameraSdf = sensorSdf->CameraSensor();
   if (!cameraSdf)
+  {
     return;
+  }
 
   const auto oldHfov = cameraSdf->HorizontalFov().Radian();
 
   // Goal is achieved, nothing to update.
   if (std::abs(this->impl->goalHfov - oldHfov) <
     std::numeric_limits<double>::epsilon())
+  {
     return;
+  }
 
   const auto curFocalLength = cameraSdf->LensFocalLength();
 

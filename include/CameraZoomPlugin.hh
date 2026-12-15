@@ -27,6 +27,22 @@ inline namespace GZ_SIM_VERSION_NAMESPACE {
 namespace systems {
 
 /// \brief Camera zoom plugin.
+///
+/// Zooms the camera it is attached to on gz.msgs.Double zoom commands.
+///
+/// ## System parameters
+///
+/// - `<max_zoom>` maximum zoom factor. Default 10.
+/// - `<slew_rate>` focal length change per second, in meters. Default:
+///   instant.
+/// - `<topic>` zoom command topic. Defaults to one that follows the camera's
+///   scoped name, e.g. a camera `camera` on link `pitch_link` of model
+///   `gimbal` nested in model `alpha` listens on
+///   `/model/alpha/model/gimbal/link/pitch_link/sensor/camera/zoom/cmd_zoom`.
+///   Without `<topic>`, the former default
+///   `/model/<model>/sensor/<sensor>/zoom/cmd_zoom` also works for now, with
+///   a warning, as every camera with the same model and sensor names shares
+///   it.
 class CameraZoomPlugin :
     public System,
     public ISystemConfigure,
