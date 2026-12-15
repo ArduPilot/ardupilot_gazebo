@@ -63,6 +63,8 @@
 
 #include <gz/transport/Node.hh>
 
+#include "Util.hh"
+
 #include <sdf/Camera.hh>
 #include <sdf/Sensor.hh>
 
@@ -182,6 +184,13 @@ class CameraZoomPlugin::Impl
   /// \brief Name of the camera.
   public: std::string cameraName;
 
+  /// \brief Start of each log message, naming the camera, as several
+  ///        vehicles can each carry a camera with the same sensor name.
+  public: std::string LogPrefix() const
+  {
+    return "CameraZoomPlugin [" + this->cameraName + "]: ";
+  }
+
   /// \brief Name of the topic to subscribe to zoom commands.
   public: std::string zoomTopic;
 
@@ -284,7 +293,7 @@ void CameraZoomPlugin::Impl::InitialiseCamera()
       !this->scene->IsInitialized() ||
       this->scene->SensorCount() == 0)
   {
-    gzwarn << "No scene or camera sensors available.\n";
+    gzwarn << this->LogPrefix() << "no scene or camera sensors available.\n";
     return;
   }
 
@@ -294,14 +303,14 @@ void CameraZoomPlugin::Impl::InitialiseCamera()
     auto sensor = this->scene->SensorByName(this->cameraName);
     if (!sensor)
     {
-      gzerr << "Unable to find sensor: [" << this->cameraName << "]."
+      gzerr << this->LogPrefix() << "unable to find the rendering sensor."
             << std::endl;
       return;
     }
     this->camera = std::dynamic_pointer_cast<rendering::Camera>(sensor);
     if (!this->camera)
     {
-      gzerr << "[" << this->cameraName << "] is not a camera."
+      gzerr << this->LogPrefix() << "the rendering sensor is not a camera."
             << std::endl;
       return;
     }
@@ -317,8 +326,8 @@ void CameraZoomPlugin::Impl::InitialiseCamera()
         this->scene->SensorByName(imageCameraName));
     if (!this->imageCamera)
     {
-      gzerr << "Unable to find camera: [" << imageCameraName << "]."
-            << std::endl;
+      gzerr << this->LogPrefix() << "unable to find camera ["
+            << imageCameraName << "]." << std::endl;
       // try again on the next update
       this->camera.reset();
     }
@@ -352,7 +361,7 @@ sdf::Sensor *CameraZoomPlugin::Impl::CameraSdf(EntityComponentManager &_ecm)
 //////////////////////////////////////////////////
 void CameraZoomPlugin::Impl::OnRenderTeardown()
 {
-  gzdbg << "CameraZoomPlugin disabled.\n";
+  gzdbg << this->LogPrefix() << "disabled.\n";
 
   this->camera.reset();
   this->imageCamera.reset();
@@ -415,16 +424,16 @@ void CameraZoomPlugin::Configure(
   // Display plugin load status.
   /// \todo(srmainwaring) replace with `gz::sim::Sensor` when available.
   // if (auto maybeName = this->impl->cameraSensor.Name(_ecm))
-  if (auto maybeName = this->impl->SensorName(_ecm))
+  if (!this->impl->SensorName(_ecm))
   {
-    gzdbg << "CameraZoomPlugin attached to sensor ["
-          << maybeName.value() << "].\n";
-  }
-  else
-  {
-    gzerr << "Camera sensor has invalid name.\n";
+    gzerr << "CameraZoomPlugin - camera sensor has invalid name. "
+             "Failed to initialize.\n";
     return;
   }
+
+  // Name of the camera in the rendering scene, also used in log messages.
+  this->impl->cameraName = RenderingSensorName(_entity, _ecm);
+  gzdbg << this->impl->LogPrefix() << "attached to camera sensor.\n";
 
   // Retrieve parent model.
   /// \todo(srmainwaring) replace with `gz::sim::Sensor` when available.
@@ -442,7 +451,7 @@ void CameraZoomPlugin::Configure(
   }
   if (!this->impl->parentModel.Valid(_ecm))
   {
-    gzerr << "CameraZoomPlugin - parent model not found. "
+    gzerr << this->impl->LogPrefix() << "parent model not found. "
              "Failed to initialize.\n";
     return;
   }
@@ -452,7 +461,7 @@ void CameraZoomPlugin::Configure(
       _ecm.EntityByComponents(components::World()));
   if (!this->impl->world.Valid(_ecm))
   {
-    gzerr << "CameraZoomPlugin - world not found. "
+    gzerr << this->impl->LogPrefix() << "world not found. "
              "Failed to initialize.\n";
     return;
   }
@@ -466,14 +475,16 @@ void CameraZoomPlugin::Configure(
     if (_ecm.Component<components::DepthCamera>(_entity) ||
         _ecm.Component<components::RgbdCamera>(_entity))
     {
-      gzerr << "CameraZoomPlugin - zoom is not supported on depth_camera and "
+      gzerr << this->impl->LogPrefix()
+            << "zoom is not supported on depth_camera and "
                "rgbd_camera sensors: gz-rendering only applies a new field "
                "of view to them through a custom projection, and their point "
                "cloud is then wrong. Failed to initialize.\n";
     }
     else
     {
-      gzerr << "CameraZoomPlugin - zoom is supported on camera, thermal, "
+      gzerr << this->impl->LogPrefix()
+            << "zoom is supported on camera, thermal, "
                "segmentation and boundingbox_camera sensors only. "
                "Failed to initialize.\n";
     }
@@ -513,7 +524,7 @@ void CameraZoomPlugin::Configure(
       this->impl->zoomTopic,
       &CameraZoomPlugin::Impl::OnZoom, this->impl.get());
 
-  gzdbg << "CameraZoomPlugin subscribing to messages on "
+  gzdbg << this->impl->LogPrefix() << "subscribing to messages on "
          << "[" << this->impl->zoomTopic << "]\n";
 
   // Connections
@@ -558,7 +569,8 @@ void CameraZoomPlugin::PreUpdate(
     if (std::abs(requestedZoomCmd - clampedZoomCmd) >
       std::numeric_limits<double>::epsilon())
     {
-      gzwarn << "Requested zoom command of " << requestedZoomCmd
+      gzwarn << this->impl->LogPrefix()
+        << "requested zoom command of " << requestedZoomCmd
         << " has been clamped to " << clampedZoomCmd << ".\n";
     }
     this->impl->goalHfov = this->impl->refHfov / clampedZoomCmd;
@@ -631,22 +643,6 @@ void CameraZoomPlugin::PreUpdate(
   }
 }
 
-//////////////////////////////////////////////////
-void CameraZoomPlugin::PostUpdate(
-    const UpdateInfo &/*_info*/,
-    const EntityComponentManager &_ecm)
-{
-  if (!this->impl->cameraName.empty())
-    return;
-
-  /// \todo(srmainwaring) replace with `gz::sim::Sensor` when available.
-  // Entity cameraEntity = this->impl->cameraSensor.Entity();
-  Entity cameraEntity = this->impl->cameraSensorEntity;
-  this->impl->cameraName =
-      removeParentScope(scopedName(cameraEntity, _ecm, "::", false), "::");
-
-  gzdbg << "Camera name: [" << this->impl->cameraName << "].\n";
-}
 
 //////////////////////////////////////////////////
 
@@ -659,8 +655,7 @@ GZ_ADD_PLUGIN(
     gz::sim::systems::CameraZoomPlugin,
     gz::sim::System,
     gz::sim::systems::CameraZoomPlugin::ISystemConfigure,
-    gz::sim::systems::CameraZoomPlugin::ISystemPreUpdate,
-    gz::sim::systems::CameraZoomPlugin::ISystemPostUpdate)
+    gz::sim::systems::CameraZoomPlugin::ISystemPreUpdate)
 
 GZ_ADD_PLUGIN_ALIAS(
     gz::sim::systems::CameraZoomPlugin,
