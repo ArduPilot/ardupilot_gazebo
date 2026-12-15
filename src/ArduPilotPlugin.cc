@@ -36,18 +36,12 @@
 #include <gz/msgs/Utility.hh>
 #include <gz/sim/components/CustomSensor.hh>
 #include <gz/sim/components/Imu.hh>
-#include <gz/sim/components/Joint.hh>
-#include <gz/sim/components/JointForceCmd.hh>
-#include <gz/sim/components/JointPosition.hh>
-#include <gz/sim/components/JointVelocity.hh>
-#include <gz/sim/components/JointVelocityCmd.hh>
 #include <gz/sim/components/LinearVelocity.hh>
-#include <gz/sim/components/Link.hh>
-#include <gz/sim/components/Name.hh>
 #include <gz/sim/components/Pose.hh>
-#include <gz/sim/components/Sensor.hh>
-#include <gz/sim/components/World.hh>
+#include <gz/sim/Joint.hh>
+#include <gz/sim/Link.hh>
 #include <gz/sim/Model.hh>
+#include <gz/sim/Sensor.hh>
 #include <gz/sim/World.hh>
 #include <gz/sim/Util.hh>
 #include <gz/math/Filter.hh>
@@ -130,7 +124,7 @@ class Control
   public: std::string cmdTopic;
 
   /// \brief The joint being controlled
-  public: gz::sim::Entity joint;
+  public: gz::sim::Joint joint{gz::sim::kNullEntity};
 
   /// \brief A multiplier to scale the raw input command
   public: double multiplier = 1.0;
@@ -206,8 +200,8 @@ class gz::sim::systems::ArduPilotPluginPrivate
   /// \brief The model
   public: gz::sim::Model model{gz::sim::kNullEntity};
 
-  /// \brief The entity representing the link containing the imu sensor.
-  public: gz::sim::Entity imuLink{gz::sim::kNullEntity};
+  /// \brief The link containing the imu sensor.
+  public: gz::sim::Link imuLink{gz::sim::kNullEntity};
 
   /// \brief The model name;
   public: std::string modelName;
@@ -471,46 +465,14 @@ void gz::sim::systems::ArduPilotPlugin::Reset(const UpdateInfo &/*_info*/,
     return;
   }
 
-  if (!_ecm.EntityHasComponentType(this->dataPtr->imuLink,
-      components::WorldPose::typeId))
-  {
-      _ecm.CreateComponent(this->dataPtr->imuLink,
-          gz::sim::components::WorldPose());
-  }
-  if (!_ecm.EntityHasComponentType(this->dataPtr->imuLink,
-      components::WorldLinearVelocity::typeId))
-  {
-      _ecm.CreateComponent(this->dataPtr->imuLink,
-      gz::sim::components::WorldLinearVelocity());
-  }
-
-  // update velocity PID for controls and apply force to joint
-  for (size_t i = 0; i < this->dataPtr->controls.size(); ++i)
-  {
-    gz::sim::components::JointForceCmd* jfcComp = nullptr;
-    gz::sim::components::JointVelocityCmd* jvcComp = nullptr;
-    if (this->dataPtr->controls[i].useForce ||
-        this->dataPtr->controls[i].type == "EFFORT")
-    {
-      jfcComp = _ecm.Component<gz::sim::components::JointForceCmd>(
-          this->dataPtr->controls[i].joint);
-      if (jfcComp == nullptr)
-      {
-        jfcComp = _ecm.CreateComponent(this->dataPtr->controls[i].joint,
-            gz::sim::components::JointForceCmd({0}));
-      }
-    }
-    else if (this->dataPtr->controls[i].type == "VELOCITY")
-    {
-      jvcComp = _ecm.Component<gz::sim::components::JointVelocityCmd>(
-          this->dataPtr->controls[i].joint);
-      if (jvcComp == nullptr)
-      {
-        jvcComp = _ecm.CreateComponent(this->dataPtr->controls[i].joint,
-            gz::sim::components::JointVelocityCmd({0}));
-      }
-    }
-  }
+  // The IMU link's world pose and velocity, used to build the state sent
+  // to ArduPilot. The joint command components need no reset: PreUpdate
+  // creates them, through Joint::SetForce and SetVelocity, before the next
+  // physics step.
+  enableComponent<components::WorldPose>(
+      _ecm, this->dataPtr->imuLink.Entity(), true);
+  enableComponent<components::WorldLinearVelocity>(
+      _ecm, this->dataPtr->imuLink.Entity(), true);
 }
 
 /////////////////////////////////////////////////
@@ -533,8 +495,7 @@ void gz::sim::systems::ArduPilotPlugin::Configure(
   }
   this->dataPtr->modelName = this->dataPtr->model.Name(_ecm);
 
-  this->dataPtr->world = gz::sim::World(
-      _ecm.EntityByComponents(components::World()));
+  this->dataPtr->world = gz::sim::World(gz::sim::worldEntity(_ecm));
   if (!this->dataPtr->world.Valid(_ecm))
   {
     gzerr << this->dataPtr->LogPrefix() << "World entity not found" <<std::endl;
@@ -696,9 +657,9 @@ void gz::sim::systems::ArduPilotPlugin::LoadControlChannels(
     }
 
     // Get the pointer to the joint.
-    control.joint = JointByName(_ecm,
-        this->dataPtr->model.Entity(), control.jointName);
-    if (control.joint == gz::sim::kNullEntity)
+    control.joint = gz::sim::Joint(JointByName(_ecm,
+        this->dataPtr->model.Entity(), control.jointName));
+    if (control.joint.Entity() == gz::sim::kNullEntity)
     {
       gzerr << this->dataPtr->LogPrefix()
             << "Couldn't find specified joint ["
@@ -1204,22 +1165,19 @@ void gz::sim::systems::ArduPilotPlugin::PreUpdate(
                   << "].\n";
 
             // verify the parent of the anemometer is a link.
-            gz::sim::Entity parent = _ecm.ParentEntity(
-                this->dataPtr->anemometerEntity);
-            if (_ecm.EntityHasComponentType(parent,
-                gz::sim::components::Link::typeId))
+            const gz::sim::Sensor anemometer(this->dataPtr->anemometerEntity);
+            const auto parent = anemometer.Parent(_ecm);
+            if (parent && gz::sim::Link(*parent).Valid(_ecm))
             {
                 // Subscribe where the anemometer system publishes. It records
                 // that topic in SensorTopic when it creates the sensor, which
                 // may not have happened yet this step. Until then apply its
                 // rule: the sensor's <topic> if set, else its scoped name +
                 // "/anemometer".
-                const auto *topicComp =
-                    _ecm.Component<gz::sim::components::SensorTopic>(
-                        this->dataPtr->anemometerEntity);
-                if (topicComp != nullptr && !topicComp->Data().empty())
+                const auto topic = anemometer.Topic(_ecm);
+                if (topic && !topic->empty())
                 {
-                    anemometerTopicName = topicComp->Data();
+                    anemometerTopicName = *topic;
                 }
                 else
                 {
@@ -1333,22 +1291,20 @@ void gz::sim::systems::ArduPilotPlugin::PreUpdate(
                   << "]\n";
 
             // verify the parent of the imu sensor is a link.
-            gz::sim::Entity parent = _ecm.ParentEntity(imuEntity);
-            if (_ecm.EntityHasComponentType(parent,
-                gz::sim::components::Link::typeId))
+            const gz::sim::Sensor imu(imuEntity);
+            const auto parent = imu.Parent(_ecm);
+            if (parent && gz::sim::Link(*parent).Valid(_ecm))
             {
-                this->dataPtr->imuLink = parent;
+                this->dataPtr->imuLink = gz::sim::Link(*parent);
 
                 // Subscribe where the IMU system publishes. It records that
                 // topic in SensorTopic when it creates the sensor, which may
                 // not have happened yet this step. Until then apply its rule:
                 // the sensor's <topic> if set, else its scoped name + "/imu".
-                const auto *topicComp =
-                    _ecm.Component<gz::sim::components::SensorTopic>(
-                        imuEntity);
-                if (topicComp != nullptr && !topicComp->Data().empty())
+                const auto topic = imu.Topic(_ecm);
+                if (topic && !topic->empty())
                 {
-                    imuTopicName = topicComp->Data();
+                    imuTopicName = *topic;
                 }
                 else
                 {
@@ -1388,9 +1344,9 @@ void gz::sim::systems::ArduPilotPlugin::PreUpdate(
         // Make sure that the 'imuLink' entity has WorldPose
         // and WorldLinearVelocity components, which we'll need later.
         enableComponent<components::WorldPose>(
-            _ecm, this->dataPtr->imuLink, true);
+            _ecm, this->dataPtr->imuLink.Entity(), true);
         enableComponent<components::WorldLinearVelocity>(
-            _ecm, this->dataPtr->imuLink, true);
+            _ecm, this->dataPtr->imuLink.Entity(), true);
     }
     else
     {
@@ -1544,67 +1500,39 @@ void gz::sim::systems::ArduPilotPlugin::ApplyMotorForces(
       continue;
     }
 
-    gz::sim::components::JointForceCmd* jfcComp = nullptr;
-    gz::sim::components::JointVelocityCmd* jvcComp = nullptr;
-    if (this->dataPtr->controls[i].useForce ||
-        this->dataPtr->controls[i].type == "EFFORT")
-    {
-      jfcComp = _ecm.Component<gz::sim::components::JointForceCmd>(
-          this->dataPtr->controls[i].joint);
-      if (jfcComp == nullptr)
-      {
-        jfcComp = _ecm.CreateComponent(this->dataPtr->controls[i].joint,
-            gz::sim::components::JointForceCmd({0}));
-      }
-    }
-    else if (this->dataPtr->controls[i].type == "VELOCITY")
-    {
-      jvcComp = _ecm.Component<gz::sim::components::JointVelocityCmd>(
-          this->dataPtr->controls[i].joint);
-      if (jvcComp == nullptr)
-      {
-        jvcComp = _ecm.CreateComponent(this->dataPtr->controls[i].joint,
-            gz::sim::components::JointVelocityCmd({0}));
-      }
-    }
-
+    // Joint::SetForce and SetVelocity create the command component when the
+    // joint has none. Physics zeroes the force command after each step.
     if (this->dataPtr->controls[i].useForce)
     {
       if (this->dataPtr->controls[i].type == "VELOCITY")
       {
         const double velTarget = this->dataPtr->controls[i].cmd /
           this->dataPtr->controls[i].rotorVelocitySlowdownSim;
-        gz::sim::components::JointVelocity* vComp =
-          _ecm.Component<gz::sim::components::JointVelocity>(
-              this->dataPtr->controls[i].joint);
-        if (vComp && !vComp->Data().empty())
+        const auto vel = this->dataPtr->controls[i].joint.Velocity(_ecm);
+        if (vel && !vel->empty())
         {
-            const double vel = vComp->Data()[0];
-            const double error = vel - velTarget;
+            const double error = vel->front() - velTarget;
             const double force = this->dataPtr->controls[i].pid.Update(
                 error, std::chrono::duration<double>(_dt));
-            jfcComp->Data()[0] = force;
+            this->dataPtr->controls[i].joint.SetForce(_ecm, {force});
         }
       }
       else if (this->dataPtr->controls[i].type == "POSITION")
       {
         const double posTarget = this->dataPtr->controls[i].cmd;
-        gz::sim::components::JointPosition* pComp =
-          _ecm.Component<gz::sim::components::JointPosition>(
-              this->dataPtr->controls[i].joint);
-        if (pComp && !pComp->Data().empty())
+        const auto pos = this->dataPtr->controls[i].joint.Position(_ecm);
+        if (pos && !pos->empty())
         {
-            const double pos = pComp->Data()[0];
-            const double error = pos - posTarget;
+            const double error = pos->front() - posTarget;
             const double force = this->dataPtr->controls[i].pid.Update(
                 error, std::chrono::duration<double>(_dt));
-            jfcComp->Data()[0] = force;
+            this->dataPtr->controls[i].joint.SetForce(_ecm, {force});
         }
       }
       else if (this->dataPtr->controls[i].type == "EFFORT")
       {
         const double force = this->dataPtr->controls[i].cmd;
-        jfcComp->Data()[0] = force;
+        this->dataPtr->controls[i].joint.SetForce(_ecm, {force});
       }
       else
       {
@@ -1615,14 +1543,15 @@ void gz::sim::systems::ArduPilotPlugin::ApplyMotorForces(
     {
       if (this->dataPtr->controls[i].type == "VELOCITY")
       {
-        jvcComp->Data()[0] = this->dataPtr->controls[i].cmd;
+        this->dataPtr->controls[i].joint.SetVelocity(
+            _ecm, {this->dataPtr->controls[i].cmd});
       }
       else if (this->dataPtr->controls[i].type == "EFFORT")
       {
         // An effort is a force (or torque) whether or not useForce is set:
-        // only the JointForceCmd component is created for EFFORT controls.
+        // EFFORT controls only ever set the joint force.
         const double force = this->dataPtr->controls[i].cmd;
-        jfcComp->Data()[0] = force;
+        this->dataPtr->controls[i].joint.SetForce(_ecm, {force});
       }
       else
       {
@@ -2062,13 +1991,10 @@ void gz::sim::systems::ArduPilotPlugin::CreateStateJSON(
     */
 
     // get pose and velocity in Gazebo world frame
-    const gz::sim::components::WorldPose* worldPose =
-        _ecm.Component<gz::sim::components::WorldPose>(
-            this->dataPtr->imuLink);
+    const auto worldPose = this->dataPtr->imuLink.WorldPose(_ecm);
 
-    const gz::sim::components::WorldLinearVelocity* worldLinearVel =
-        _ecm.Component<gz::sim::components::WorldLinearVelocity>(
-            this->dataPtr->imuLink);
+    const auto worldLinearVel =
+        this->dataPtr->imuLink.WorldLinearVelocity(_ecm);
 
     // position and orientation transform (Aircraft world to Aircraft body)
     gz::math::Pose3d bdyAToBdyG =
@@ -2084,12 +2010,12 @@ void gz::sim::systems::ArduPilotPlugin::CreateStateJSON(
     gz::math::Pose3d wldAToWldG = this->dataPtr->gazeboXYZToNED.Inverse();
     // gz::math::Pose3d wldAToWldG = this->dataPtr->gazeboXYZToNED;
 
-    gz::math::Pose3d wldGToBdyG = worldPose->Data();
+    gz::math::Pose3d wldGToBdyG = *worldPose;
     gz::math::Pose3d wldAToBdyA =
         wldAToWldG * wldGToBdyG * bdyAToBdyG.Inverse();
 
     // velocity transformation
-    gz::math::Vector3d velWldG = worldLinearVel->Data();
+    gz::math::Vector3d velWldG = *worldLinearVel;
     gz::math::Vector3d velWldA = wldAToWldG.Rot() * velWldG + wldAToWldG.Pos();
 
     // require the duration since sim start in seconds
