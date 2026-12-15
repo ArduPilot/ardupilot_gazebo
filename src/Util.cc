@@ -114,6 +114,22 @@ Entity JointByName(EntityComponentManager &_ecm,
   return joint;
 };
 
+//////////////////////////////////////////////////
+std::string RenderingSensorName(
+    Entity _sensor, const EntityComponentManager &_ecm)
+{
+  std::string name = scopedName(_sensor, _ecm, "::", false);
+  if (auto worldName = _ecm.Component<components::Name>(worldEntity(_ecm)))
+  {
+    const std::string worldPrefix = worldName->Data() + "::";
+    if (name.rfind(worldPrefix, 0) == 0)
+    {
+      name.erase(0, worldPrefix.size());
+    }
+  }
+  return name;
+}
+
 }
 }  // namespace sim
 }  // namespace gz

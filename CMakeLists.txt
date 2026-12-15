@@ -131,6 +131,7 @@ target_link_libraries(CameraZoomPlugin PRIVATE
 add_library(GstCameraPlugin
   SHARED
   src/GstCameraPlugin.cc
+  src/Util.cc
 )
 target_include_directories(GstCameraPlugin PRIVATE
   include

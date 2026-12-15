@@ -42,33 +42,12 @@
 
 #include <opencv2/opencv.hpp>
 
+#include "Util.hh"
+
 namespace gz {
 namespace sim {
 inline namespace GZ_SIM_VERSION_NAMESPACE {
 namespace systems {
-
-namespace
-{
-//////////////////////////////////////////////////
-/// \brief Name of a sensor in the rendering scene: its scoped name without
-///        the world. When a sensor plugin is configured, the model may not
-///        be attached to the world yet, so the world's name is removed only
-///        when present.
-std::string RenderingSensorName(
-    const Entity &_sensor, const EntityComponentManager &_ecm)
-{
-    std::string name = scopedName(_sensor, _ecm, "::", false);
-    if (auto worldName = _ecm.Component<components::Name>(worldEntity(_ecm)))
-    {
-        const std::string worldPrefix = worldName->Data() + "::";
-        if (name.rfind(worldPrefix, 0) == 0)
-        {
-            name.erase(0, worldPrefix.size());
-        }
-    }
-    return name;
-}
-}  // namespace
 
 //////////////////////////////////////////////////
 
