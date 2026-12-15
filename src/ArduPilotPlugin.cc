@@ -706,6 +706,18 @@ void gz::sim::systems::ArduPilotPlugin::LoadControlChannels(
       return;
     }
 
+    // gz-sim has no position command component, so POSITION control only
+    // works through the PID on the joint force.
+    if (control.type == "POSITION" && !control.useForce)
+    {
+      gzerr << this->dataPtr->LogPrefix()
+            << "channel[" << control.channel << "]: POSITION control of joint ["
+            << control.jointName << "] needs <useForce>1</useForce>, "
+            << "the channel is not used.\n";
+      controlSDF = controlSDF->GetNextElement("control");
+      continue;
+    }
+
     // set up publisher if relaying the command
     if (control.type == "COMMAND")
     {
@@ -1604,14 +1616,6 @@ void gz::sim::systems::ArduPilotPlugin::ApplyMotorForces(
       if (this->dataPtr->controls[i].type == "VELOCITY")
       {
         jvcComp->Data()[0] = this->dataPtr->controls[i].cmd;
-      }
-      else if (this->dataPtr->controls[i].type == "POSITION")
-      {
-        /// \todo(anyone) figure out whether position control matters,
-        /// and if so, how to use it.
-        gzwarn << this->dataPtr->LogPrefix()
-               << "Failed to do position control on joint " << i <<
-            " because there's no JointPositionCmd component (yet?)" << "/n";
       }
       else if (this->dataPtr->controls[i].type == "EFFORT")
       {
