@@ -158,6 +158,7 @@ void GstCameraPlugin::Configure(
 
     if (!impl->parentSensor.Valid(_ecm))
     {
+        // log-prefix: there is no camera to name
         gzerr << "GstCameraPlugin: must be attached to a camera sensor. "
                  "Failed to initialize" << std::endl;
         return;
@@ -165,6 +166,7 @@ void GstCameraPlugin::Configure(
 
     if (!impl->parentSensor.Name(_ecm))
     {
+        // log-prefix: the camera has no name
         gzerr << "GstCameraPlugin: camera sensor has invalid name. "
                  "Failed to initialize" << std::endl;
         return;

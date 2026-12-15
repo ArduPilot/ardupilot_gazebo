@@ -520,6 +520,7 @@ void gz::sim::systems::ArduPilotPlugin::Configure(
   this->dataPtr->model = gz::sim::Model(_entity);
   if (!this->dataPtr->model.Valid(_ecm))
   {
+    // log-prefix: there is no model to name
     gzerr << "ArduPilotPlugin should be attached to a model "
       << "entity. Failed to initialize." << "\n";
     return;
