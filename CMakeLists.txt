@@ -17,8 +17,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # --------------------------------------------------------------------------- #
 # Find gz-sim and dependencies.
 
-if("$ENV{GZ_VERSION}" STREQUAL "harmonic" OR NOT DEFINED "ENV{GZ_VERSION}")
-  # Harmonic (default)
+if("$ENV{GZ_VERSION}" STREQUAL "harmonic")
+  # Harmonic
   find_package(gz-cmake3 REQUIRED)
   set(GZ_CMAKE_VER ${gz-cmake3_VERSION_MAJOR})
 
@@ -47,8 +47,8 @@ elseif("$ENV{GZ_VERSION}" STREQUAL "ionic")
   set(GZ_SIM_VER ${gz-sim9_VERSION_MAJOR})
 
   message(STATUS "Compiling against Gazebo Ionic")
-elseif("$ENV{GZ_VERSION}" STREQUAL "jetty")
-  # Jetty
+elseif("$ENV{GZ_VERSION}" STREQUAL "jetty" OR NOT DEFINED "ENV{GZ_VERSION}")
+  # Jetty (default)
   find_package(gz-cmake REQUIRED)
   set(GZ_CMAKE_VER "")
 
