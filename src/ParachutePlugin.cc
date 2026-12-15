@@ -28,11 +28,6 @@
 #include <gz/math/Pose3.hh>
 #include <gz/math/Quaternion.hh>
 #include <gz/sim/components/DetachableJoint.hh>
-#include <gz/sim/components/Model.hh>
-#include <gz/sim/components/Name.hh>
-#include <gz/sim/components/ParentEntity.hh>
-#include <gz/sim/components/Link.hh>
-#include <gz/sim/components/World.hh>
 #include <gz/sim/Link.hh>
 #include <gz/sim/Model.hh>
 #include <gz/sim/World.hh>
@@ -162,8 +157,7 @@ void ParachutePlugin::Configure(
   this->impl->parentModelName = this->impl->parentModel.Name(_ecm);
 
   // retrieve world entity
-  this->impl->world = World(
-      _ecm.EntityByComponents(components::World()));
+  this->impl->world = World(worldEntity(_ecm));
   if (!this->impl->world.Valid(_ecm))
   {
     gzerr << "ParachutePlugin - world not found. "
@@ -229,10 +223,8 @@ void ParachutePlugin::Configure(
   }
 
   // resolve links
-  this->impl->parentLink = Link(_ecm.EntityByComponents(
-      components::Link(),
-      components::ParentEntity(this->impl->parentModel.Entity()),
-      components::Name(this->impl->parentLinkName)));
+  this->impl->parentLink = Link(this->impl->parentModel.LinkByName(
+      _ecm, this->impl->parentLinkName));
   if (!this->impl->parentLink.Valid(_ecm))
   {
     gzerr << "ParachutePlugin - parent link ["
@@ -297,16 +289,13 @@ void ParachutePlugin::PreUpdate(
     }
 
     // retrive parachute model entity
-    this->impl->childModel = Model(_ecm.EntityByComponents(
-        components::Model(),
-        components::Name(this->impl->childModelName)));
+    this->impl->childModel = Model(this->impl->world.ModelByName(
+        _ecm, this->impl->childModelName));
 
     if (this->impl->childModel.Valid(_ecm))
     {
-      this->impl->childLink = Link(_ecm.EntityByComponents(
-          components::Link(),
-          components::ParentEntity(this->impl->childModel.Entity()),
-          components::Name(this->impl->childLinkName)));
+      this->impl->childLink = Link(this->impl->childModel.LinkByName(
+          _ecm, this->impl->childLinkName));
 
       // parent link world pose
       auto X_WPl = worldPose(this->impl->parentLink.Entity(), _ecm);
