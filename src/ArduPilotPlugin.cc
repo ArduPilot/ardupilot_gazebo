@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -45,6 +46,7 @@
 #include <gz/sim/components/Name.hh>
 #include <gz/sim/components/Pose.hh>
 #include <gz/sim/components/Sensor.hh>
+#include <gz/sim/components/Wind.hh>
 #include <gz/sim/components/World.hh>
 #include <gz/sim/Model.hh>
 #include <gz/sim/World.hh>
@@ -309,6 +311,9 @@ class gz::sim::systems::ArduPilotPluginPrivate
     this->ranges[_sensorIndex] = sample_min;
   }
 
+  /// \brief Send a simulated forward pitot and earth-frame wind to SITL.
+  public: bool simulatePitot{false};
+
   // Anemometer
 
   /// \brief The entity representing the anemometer.
@@ -498,6 +503,7 @@ void gz::sim::systems::ArduPilotPlugin::Configure(
   this->LoadGpsSensors(sdfClone, _ecm);
   this->LoadRangeSensors(sdfClone, _ecm);
   this->LoadWindSensors(sdfClone, _ecm);
+  this->dataPtr->simulatePitot = sdfClone->Get("simulate_pitot", false).first;
 
   // Initialise sockets
   if (!InitSockets(sdfClone))
@@ -1961,6 +1967,44 @@ void gz::sim::systems::ArduPilotPlugin::CreateStateJSON(
     writer.Double(velWldA.Y());
     writer.Double(velWldA.Z());
     writer.EndArray();
+
+    if (this->dataPtr->simulatePitot)
+    {
+        // Use the same world wind velocity as Gazebo's LiftDrag system.
+        const auto windEntity = _ecm.EntityByComponents(
+            gz::sim::components::Wind());
+        const auto *wind = windEntity == gz::sim::kNullEntity ? nullptr :
+            _ecm.Component<gz::sim::components::WorldLinearVelocity>(windEntity);
+        const auto windWldG = wind ? wind->Data() : gz::math::Vector3d::Zero;
+        const auto windNed = wldAToWldG.Rot().RotateVector(windWldG);
+        const auto airVelNed = wldAToWldG.Rot().RotateVector(velWldG - windWldG);
+        const auto airVelBody = wldAToBdyA.Rot().RotateVectorReverse(airVelNed);
+
+        // Model the same forward pitot acceptance as ArduPilot's simulator.
+        // The SITL airspeed driver converts this true speed to pressure.
+        const double flowAngle = std::atan2(
+            std::hypot(airVelBody.Y(), airVelBody.Z()), airVelBody.X());
+        const double fullResponseAngle = GZ_DTOR(20);
+        double pitotSpeed = airVelBody.Length();
+        if (flowAngle >= GZ_PI_2)
+        {
+            pitotSpeed = 0;
+        }
+        else if (flowAngle > fullResponseAngle)
+        {
+            pitotSpeed *= std::cos(GZ_PI_2 * (flowAngle - fullResponseAngle) /
+                (GZ_PI_2 - fullResponseAngle));
+        }
+
+        writer.Key("airspeed");
+        writer.Double(pitotSpeed);
+        writer.Key("velocity_wind");
+        writer.StartArray();
+        writer.Double(windNed.X());
+        writer.Double(windNed.Y());
+        writer.Double(windNed.Z());
+        writer.EndArray();
+    }
 
     // Range sensor
     {
