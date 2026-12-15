@@ -44,3 +44,8 @@ repos:
         language: system
         entry: scripts/check_sdf.sh
         files: \.sdf$
+      - id: check-log-prefix
+        name: check-log-prefix
+        language: python
+        entry: scripts/check_log_prefix.py
+        files: \.(hh|cc)$
