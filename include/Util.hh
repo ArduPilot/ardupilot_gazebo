@@ -55,6 +55,19 @@ Entity JointByName(EntityComponentManager &_ecm,
     Entity _modelEntity,
     const std::string &_name);
 
+/// \brief Get the name of a sensor in the rendering scene: its scoped name
+/// without the world.
+///
+/// Safe to call from a sensor plugin's Configure: the model may not be
+/// attached to the world yet then, so the world's name is removed only when
+/// present. Removing the first component instead would remove the model's
+/// name there.
+/// \param[in] _sensor Sensor entity.
+/// \param[in] _ecm Entity-component manager.
+/// \return Scoped sensor name, e.g. "iris::gimbal::pitch_link::camera".
+std::string RenderingSensorName(
+    Entity _sensor, const EntityComponentManager &_ecm);
+
 }
 }  // namespace sim
 }  // namespace gz
