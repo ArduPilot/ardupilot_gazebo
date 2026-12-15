@@ -416,6 +416,7 @@ void CameraZoomPlugin::Configure(
   this->impl->cameraSensorEntity = _entity;
   if (!this->impl->SensorValid(_ecm))
   {
+    // log-prefix: there is no camera to name
     gzerr << "CameraZoomPlugin must be attached to a camera sensor. "
              "Failed to initialize.\n";
     return;
@@ -426,6 +427,7 @@ void CameraZoomPlugin::Configure(
   // if (auto maybeName = this->impl->cameraSensor.Name(_ecm))
   if (!this->impl->SensorName(_ecm))
   {
+    // log-prefix: the camera has no name
     gzerr << "CameraZoomPlugin - camera sensor has invalid name. "
              "Failed to initialize.\n";
     return;
