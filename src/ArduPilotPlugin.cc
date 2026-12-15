@@ -69,6 +69,12 @@
 // can be defined in the <plugin>.
 #define MAX_MOTORS 255
 
+// Range sensors are numbered by their <index>, from kRangeSensorIndexMin to
+// kRangeSensorIndexMax, and sent to ArduPilot as rng_<index>: its JSON
+// interface takes rng_1 to rng_6.
+constexpr int kRangeSensorIndexMin = 1;
+constexpr int kRangeSensorIndexMax = 6;
+
 // Register plugin
 GZ_ADD_PLUGIN(gz::sim::systems::ArduPilotPlugin,
               gz::sim::System,
@@ -985,8 +991,9 @@ void gz::sim::systems::ArduPilotPlugin::LoadRangeSensors(
     while (sensorSdf)
     {
         SensorIdentifier sensorId;
+        bool valid = true;
 
-        // <type> is required
+        // <type> is required, but not used
         if (sensorSdf->HasElement("type"))
         {
             sensorId.type = sensorSdf->Get<std::string>("type");
@@ -994,18 +1001,40 @@ void gz::sim::systems::ArduPilotPlugin::LoadRangeSensors(
         else
         {
             gzwarn << this->dataPtr->LogPrefix()
-                << "sensor element 'type' not specified, skipping.\n";
+                << "sensor element 'type' not specified.\n";
         }
 
-        // <index> is required
+        // <index> is required: kRangeSensorIndexMin to kRangeSensorIndexMax,
+        // each used once
         if (sensorSdf->HasElement("index"))
         {
             sensorId.index = sensorSdf->Get<int>("index");
+            if (sensorId.index < kRangeSensorIndexMin ||
+                sensorId.index > kRangeSensorIndexMax)
+            {
+                gzerr << this->dataPtr->LogPrefix()
+                    << "range sensor index [" << sensorId.index
+                    << "] must be between " << kRangeSensorIndexMin
+                    << " and " << kRangeSensorIndexMax << ", skipping.\n";
+                valid = false;
+            }
+            for (const auto &other : sensorIds)
+            {
+                if (valid && other.index == sensorId.index)
+                {
+                    gzerr << this->dataPtr->LogPrefix()
+                        << "range sensor index [" << sensorId.index
+                        << "] is already used by topic [" << other.topic
+                        << "], skipping.\n";
+                    valid = false;
+                }
+            }
         }
         else
         {
             gzwarn << this->dataPtr->LogPrefix()
                 << "sensor element 'index' not specified, skipping.\n";
+            valid = false;
         }
 
         // <topic> is required
@@ -1017,17 +1046,37 @@ void gz::sim::systems::ArduPilotPlugin::LoadRangeSensors(
         {
             gzwarn << this->dataPtr->LogPrefix()
                 << "sensor element 'topic' not specified, skipping.\n";
+            valid = false;
         }
 
-        sensorIds.push_back(sensorId);
-
         sensorSdf = sensorSdf->GetNextElement("sensor");
+        if (!valid)
+        {
+            continue;
+        }
+        sensorIds.push_back(sensorId);
 
         gzmsg << this->dataPtr->LogPrefix() << "range "
             << "type: " << sensorId.type
             << ", index: " << sensorId.index
             << ", topic: " << sensorId.topic
             << "\n";
+    }
+
+    // One slot per index up to the largest, so that each sensor fills the
+    // rng_<index> it names, before any message can arrive. Slots without
+    // a sensor keep -1.
+    size_t rangeSlots = 0;
+    for (const auto &sensorId : sensorIds)
+    {
+        rangeSlots = std::max(rangeSlots,
+            static_cast<size_t>(sensorId.index - kRangeSensorIndexMin + 1));
+    }
+    {
+        std::lock_guard<std::mutex> lock(this->dataPtr->rangeMsgMutex);
+        /// \todo(anyone) initalise ranges properly
+        /// (AP convention for ignored value?)
+        this->dataPtr->ranges.assign(rangeSlots, -1.0);
     }
 
     /// \todo(anyone) gazebo classic has different rules for generating
@@ -1055,7 +1104,7 @@ void gz::sim::systems::ArduPilotPlugin::LoadRangeSensors(
                 &gz::sim::systems::ArduPilotPluginPrivate::RangeCb,
                 this->dataPtr.get(),
                 std::placeholders::_1,
-                sensorId.index - 1);
+                sensorId.index - kRangeSensorIndexMin);
 
         // Wrap the std::function so we can register the callback
         auto callbackWrapper = RangeOnMessageWrapperPtr(
@@ -1068,10 +1117,6 @@ void gz::sim::systems::ArduPilotPlugin::LoadRangeSensors(
             topicName, callback, callbackWrapper.get());
 
         this->dataPtr->rangeCbs.push_back(callbackWrapper);
-
-        /// \todo(anyone) initalise ranges properly
-        /// (AP convention for ignored value?)
-        this->dataPtr->ranges.push_back(-1.0);
 
         gzmsg << this->dataPtr->LogPrefix() << "subscribing to "
               << topicName << "\n";
@@ -2142,37 +2187,17 @@ void gz::sim::systems::ArduPilotPlugin::CreateStateJSON(
       // Aquire lock on this->dataPtr->ranges
       std::lock_guard<std::mutex> lock(this->dataPtr->rangeMsgMutex);
 
-      // Assume that all range sensors with index less than
-      // ranges.size() provide data.
-      // Use switch-case fall-through to set each range sensor
-      switch (std::min<size_t>(6, this->dataPtr->ranges.size()))
+      // rng_<index> for every slot: ranges has one per index up to the
+      // largest configured, and slots without a sensor hold -1.
+      const size_t count = std::min<size_t>(
+          kRangeSensorIndexMax - kRangeSensorIndexMin + 1,
+          this->dataPtr->ranges.size());
+      for (size_t i = 0; i < count; ++i)
       {
-      case 6:
-          writer.Key("rng_6");
-          writer.Double(this->dataPtr->ranges[5]);
-          [[fallthrough]];
-      case 5:
-          writer.Key("rng_5");
-          writer.Double(this->dataPtr->ranges[4]);
-          [[fallthrough]];
-      case 4:
-          writer.Key("rng_4");
-          writer.Double(this->dataPtr->ranges[3]);
-          [[fallthrough]];
-      case 3:
-          writer.Key("rng_3");
-          writer.Double(this->dataPtr->ranges[2]);
-          [[fallthrough]];
-      case 2:
-          writer.Key("rng_2");
-          writer.Double(this->dataPtr->ranges[1]);
-          [[fallthrough]];
-      case 1:
-          writer.Key("rng_1");
-          writer.Double(this->dataPtr->ranges[0]);
-          break;
-      default:
-          break;
+        const std::string key =
+            "rng_" + std::to_string(static_cast<int>(i) + kRangeSensorIndexMin);
+        writer.Key(key.c_str());
+        writer.Double(this->dataPtr->ranges[i]);
       }
     }
 
