@@ -118,6 +118,7 @@ target_link_libraries(ParachutePlugin PRIVATE
 add_library(CameraZoomPlugin
   SHARED
   src/CameraZoomPlugin.cc
+  src/Util.cc
 )
 target_include_directories(CameraZoomPlugin PRIVATE
   include
