@@ -21,10 +21,9 @@
 #include <unordered_set>
 #include <vector>
 
-#include <gz/sim/components/Joint.hh>
-#include <gz/sim/components/JointVelocity.hh>
 #include <gz/sim/components/Name.hh>
 #include <gz/sim/components/ParentEntity.hh>
+#include <gz/sim/Joint.hh>
 #include <gz/sim/Util.hh>
 
 namespace gz
@@ -93,25 +92,19 @@ Entity JointByName(EntityComponentManager &_ecm,
             << "Using the first one.\n";
   }
 
-  Entity joint = *entities.begin();
+  Joint joint(*entities.begin());
 
   // Validate
-  if (!_ecm.EntityHasComponentType(joint,
-      components::Joint::typeId))
+  if (!joint.Valid(_ecm))
   {
     gzerr << "Entity with name[" << _name << "] is not a joint\n";
     return kNullEntity;
   }
 
   // Ensure the joint has a velocity component
-  if (!_ecm.EntityHasComponentType(joint,
-      components::JointVelocity::typeId))
-  {
-    _ecm.CreateComponent(joint,
-        components::JointVelocity());
-  }
+  joint.EnableVelocityCheck(_ecm);
 
-  return joint;
+  return joint.Entity();
 };
 
 //////////////////////////////////////////////////
