@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -67,6 +68,31 @@ Entity JointByName(EntityComponentManager &_ecm,
 /// \return Scoped sensor name, e.g. "iris::gimbal::pitch_link::camera".
 std::string RenderingSensorName(
     Entity _sensor, const EntityComponentManager &_ecm);
+
+/// \brief Update period of a gz-sensors sensor, truncated to the clock
+///        resolution as gz-sensors does.
+///
+/// \param[in] _rate Sensor update rate in Hz.
+/// \return The update period, zero if the sensor updates every step.
+std::chrono::steady_clock::duration SensorUpdatePeriod(double _rate);
+
+/// \brief Whether a gz-sensors sensor publishes a sample at the step at
+///        _simTime, given that its last sample was published at _stamp.
+///
+/// A gz-sensors sensor publishes at the first step at or after each
+/// multiple of its update period, so a sample is due if a multiple lies in
+/// (_stamp, _simTime]. gz-sensors before 8.3.0 (Harmonic), 9.3.0 (Ionic)
+/// and 10.2.0 (Jetty) truncate the period to milliseconds, so this only
+/// holds there for a whole number of milliseconds.
+///
+/// \param[in] _stamp Sim time of the last published sample.
+/// \param[in] _simTime Sim time of the step.
+/// \param[in] _period Update period from SensorUpdatePeriod().
+/// \return True if a sample is published at _simTime.
+bool SensorSampleDue(
+    const std::chrono::steady_clock::duration &_stamp,
+    const std::chrono::steady_clock::duration &_simTime,
+    const std::chrono::steady_clock::duration &_period);
 
 }
 }  // namespace sim

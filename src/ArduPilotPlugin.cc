@@ -24,10 +24,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <sstream>
 #include <vector>
@@ -231,6 +233,12 @@ class gz::sim::systems::ArduPilotPluginPrivate
   /// \brief keep track of controller update sim-time.
   public: std::chrono::steady_clock::duration lastControllerUpdateTime{0};
 
+  /// \brief Sim time of a step whose state is still to be sent to ArduPilot.
+  ///        PostUpdate() sets it and the next PreUpdate() sends the state,
+  ///        once every system (including the IMU) has published that step.
+  public: std::optional<std::chrono::steady_clock::duration>
+      pendingStateTime;
+
   /// \brief Keep track of the time the last servo packet was received.
   public: std::chrono::steady_clock::duration lastServoPacketRecvTime{0};
 
@@ -287,12 +295,78 @@ class gz::sim::systems::ArduPilotPluginPrivate
   public: std::mutex imuMsgMutex;
 
   /// \brief This subscriber callback latches the most recently received
-  ///        IMU data message for later use.
-  public: void ImuCb(const gz::msgs::IMU &_msg)
+  ///        IMU data message for later use. Messages from other processes are
+  ///        ignored: another simulation on this host and partition, with the
+  ///        same world and model names, publishes on the same topic.
+  public: void ImuCb(const gz::msgs::IMU &_msg,
+                     const gz::transport::MessageInfo &_info)
   {
-    std::lock_guard<std::mutex> lock(this->imuMsgMutex);
-    imuMsg = _msg;
-    imuMsgValid = true;
+    if (!_info.IntraProcess())
+    {
+      return;
+    }
+    {
+      std::lock_guard<std::mutex> lock(this->imuMsgMutex);
+      if (!imuMsgValid)
+      {
+        // a timeout before the first sample says nothing about the schedule
+        imuWaitDisabled = false;
+      }
+      imuMsg = _msg;
+      imuMsgValid = true;
+    }
+    this->imuCv.notify_all();
+  }
+
+  /// \brief Set when an expected IMU sample did not arrive. The state then
+  ///        uses the latest IMU sample until Reset(), so a sensor that
+  ///        stopped publishing, or one whose schedule imuPeriod does not
+  ///        match, costs a single timeout. Cleared by the first sample if
+  ///        set before it.
+  public: bool imuWaitDisabled{false};
+
+  /// \brief Signalled by ImuCb() when an IMU data message arrives.
+  public: std::condition_variable imuCv;
+
+  /// \brief The IMU sensor update period, zero to update every step.
+  public: std::chrono::steady_clock::duration imuPeriod{0};
+
+  /// \brief Wait until the IMU sample for the step at _simTime has been
+  ///        received, if the sensor publishes one at that step.
+  ///        gz-transport delivers messages on its own thread, so a sample
+  ///        can arrive shortly after the step that published it.
+  public: void WaitForImu(const std::chrono::steady_clock::duration &_simTime)
+  {
+    std::unique_lock<std::mutex> lock(this->imuMsgMutex);
+    if (this->imuWaitDisabled)
+    {
+      return;
+    }
+    const auto received = [&]() {
+      if (!this->imuMsgValid)
+      {
+        return false;
+      }
+      const auto stamp = gz::msgs::Convert(this->imuMsg.header().stamp());
+      return stamp >= _simTime ||
+          !SensorSampleDue(stamp, _simTime, this->imuPeriod);
+    };
+    // The wait is normally well under a millisecond. The timeout is in wall
+    // time, so not tied to the sensor period, and only catches a sample that
+    // never comes.
+    if (!this->imuCv.wait_for(lock, std::chrono::milliseconds(100), received))
+    {
+      this->imuWaitDisabled = true;
+      gzwarn << this->LogPrefix()
+             << "IMU sample for sim time "
+             << std::chrono::duration<double>(_simTime).count()
+             << " s not received, "
+             << (this->imuMsgValid ?
+                 "sending the latest IMU sample from now on. With gz-sensors"
+                 " older than 8.3.0 / 9.3.0 / 10.2.0, use an IMU update rate"
+                 " whose period is a whole number of milliseconds.\n" :
+                 "not waiting for the IMU until its first sample.\n");
+    }
   }
 
   // Range sensors
@@ -358,8 +432,14 @@ class gz::sim::systems::ArduPilotPluginPrivate
   public: gz::msgs::Vector3d anemometerMsg;
 
   /// \brief Callback for the anemometer.
-  public: void AnemometerCb(const gz::msgs::Vector3d &_msg)
+  public: void AnemometerCb(const gz::msgs::Vector3d &_msg,
+                            const gz::transport::MessageInfo &_info)
   {
+    // see ImuCb()
+    if (!_info.IntraProcess())
+    {
+      return;
+    }
     std::lock_guard<std::mutex> lock(this->anemometerMsgMutex);
     anemometerMsg = _msg;
   }
@@ -469,6 +549,13 @@ void gz::sim::systems::ArduPilotPlugin::Reset(const UpdateInfo &/*_info*/,
   if (!this->dataPtr->configured)
   {
     return;
+  }
+
+  // the pending state is of a step before the reset
+  this->dataPtr->pendingStateTime.reset();
+  {
+    std::lock_guard<std::mutex> lock(this->dataPtr->imuMsgMutex);
+    this->dataPtr->imuWaitDisabled = false;
   }
 
   if (!_ecm.EntityHasComponentType(this->dataPtr->imuLink,
@@ -1339,6 +1426,10 @@ void gz::sim::systems::ArduPilotPlugin::PreUpdate(
             {
                 this->dataPtr->imuLink = parent;
 
+                this->dataPtr->imuPeriod = SensorUpdatePeriod(
+                    _ecm.Component<gz::sim::components::Imu>(imuEntity)
+                        ->Data().UpdateRate());
+
                 // Subscribe where the IMU system publishes. It records that
                 // topic in SensorTopic when it creates the sensor, which may
                 // not have happened yet this step. Until then apply its rule:
@@ -1394,6 +1485,17 @@ void gz::sim::systems::ArduPilotPlugin::PreUpdate(
     }
     else
     {
+        // Send the state of the previous step (see pendingStateTime).
+        if (this->dataPtr->pendingStateTime)
+        {
+            const auto simTime = *this->dataPtr->pendingStateTime;
+            this->dataPtr->pendingStateTime.reset();
+            this->dataPtr->WaitForImu(simTime);
+            this->CreateStateJSON(
+                std::chrono::duration<double>(simTime).count(), _ecm);
+            this->SendState();
+        }
+
         // Update the control surfaces.
         if (!_info.paused && _info.simTime >
             this->dataPtr->lastControllerUpdateTime)
@@ -1440,7 +1542,7 @@ void gz::sim::systems::ArduPilotPlugin::PreUpdate(
 /////////////////////////////////////////////////
 void gz::sim::systems::ArduPilotPlugin::PostUpdate(
     const gz::sim::UpdateInfo &_info,
-    const gz::sim::EntityComponentManager &_ecm)
+    const gz::sim::EntityComponentManager &/*_ecm*/)
 {
     if (!this->dataPtr->configured)
     {
@@ -1449,15 +1551,14 @@ void gz::sim::systems::ArduPilotPlugin::PostUpdate(
 
     std::lock_guard<std::mutex> lock(this->dataPtr->mutex);
 
-    // Publish the new state.
+    // Mark the new state for sending. Other systems, including the IMU
+    // sensor, publish this step's data from their PostUpdate(), which runs
+    // concurrently with this one, so the state is sent from the next
+    // PreUpdate() instead.
     if (!_info.paused && _info.simTime > this->dataPtr->lastControllerUpdateTime
         && this->dataPtr->arduPilotOnline)
     {
-        double t =
-            std::chrono::duration_cast<std::chrono::duration<double>>(
-                _info.simTime).count();
-        this->CreateStateJSON(t, _ecm);
-        this->SendState();
+        this->dataPtr->pendingStateTime = _info.simTime;
         this->dataPtr->lastControllerUpdateTime = _info.simTime;
     }
 }
